@@ -18,6 +18,8 @@ DEFAULT_VAT_RATES = (0, 10, 13, 20)
 MAX_NUMBER = 999_999_999_999
 MAX_CENTS = 100_000_000
 MAX_COMPANIES = 20
+# auto: fortlaufend, ohne Eingabe; suggest: vorausgefüllt und änderbar; manual: immer von Hand (z. B. Registrierkasse)
+NUMBER_MODES = ("auto", "suggest", "manual")
 # Name einer Netzwerkfreigabe in Home Assistant (Einstellungen > System > Speicher)
 SHARE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 EXPORT_FORMAT = "invoice_generator"
@@ -63,7 +65,7 @@ def empty_store() -> dict[str, Any]:
 
 def default_settings(name: str = "", stay: bool = False) -> dict[str, Any]:
     return {
-        "name": name, "stay": stay, "manual_number": False, "start_number": 1,
+        "name": name, "stay": stay, "number_mode": "auto", "start_number": 1,
         "vat_rates": list(DEFAULT_VAT_RATES), "sender": dict.fromkeys(SENDER_FIELDS, ""),
         "positions": [], "export": {"share": ""},
     }
@@ -129,7 +131,9 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
         })
     return {
         "name": name, "stay": stay,
-        "manual_number": bool(raw.get("manual_number")),
+        # manual_number: Einstellung bis Version 1.0
+        "number_mode": raw.get("number_mode") if raw.get("number_mode") in NUMBER_MODES
+        else "manual" if raw.get("manual_number") else "auto",
         "start_number": _int(raw.get("start_number"), "Startnummer", 1, MAX_NUMBER),
         "vat_rates": rates, "sender": sender, "positions": positions,
         "export": {"share": share},
@@ -137,6 +141,12 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------ Nummern
+
+def upgrade(store: dict[str, Any]) -> dict[str, Any]:
+    """Gespeicherte Daten älterer Versionen auf den aktuellen Stand bringen."""
+    return {**store, "companies": {cid: {**c, "settings": clean_settings(c["settings"])} if "number_mode" not in c["settings"] else c
+                                   for cid, c in store["companies"].items()}}
+
 
 def next_number(company: dict[str, Any]) -> int:
     """Startnummer, sonst höchste vergebene Nummer + 1 – nie doppelt."""
@@ -146,7 +156,8 @@ def next_number(company: dict[str, Any]) -> int:
 
 def pick_number(company: dict[str, Any], draft: dict[str, Any]) -> int:
     """Automatisch weiterzählen oder die im Assistenten eingegebene Nummer prüfen."""
-    if not company["settings"]["manual_number"]:
+    mode = company["settings"]["number_mode"]
+    if mode == "auto" or (mode == "suggest" and draft.get("number") is None):
         return next_number(company)
     number = _int(draft.get("number"), "Rechnungsnummer", 1, MAX_NUMBER)
     if any(i["number"] == number for i in company["invoices"]):
@@ -155,6 +166,18 @@ def pick_number(company: dict[str, Any], draft: dict[str, Any]) -> int:
 
 
 # ------------------------------------------------------------ Adressbuch
+
+def contacts_from_invoices(contacts: list[dict[str, Any]], invoices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Empfänger, die noch nicht im Adressbuch stehen, mit der Adresse der jüngsten Rechnung ergänzen."""
+    known = {c["name"].casefold() for c in contacts}
+    added = list(contacts)
+    for inv in sorted(invoices, key=lambda i: i["date"], reverse=True):
+        name = inv["guest"]["name"]
+        if name and name.casefold() not in known:
+            known.add(name.casefold())
+            added = put_contact(added, inv["guest"], None)
+    return added
+
 
 def clean_contact(raw: dict[str, Any]) -> dict[str, Any]:
     contact = {k: _text(raw.get(k)) for k in CONTACT_FIELDS}

@@ -37,7 +37,9 @@ def convert(old: dict[str, Any]) -> dict[str, Any]:
             new = {k: v for k, v in inv.items() if k not in ("area", "company")}
             # Rechnungen aus Version 0.1 hatten noch keinen Bereich
             invoices.append({**new, "company_id": inv.get("area", key), "sender": inv["company"]})
-        companies[key] = {"settings": settings, "invoices": invoices, "contacts": area.get("contacts", [])}
+        # Die alte Version speicherte Adressen nur auf Wunsch: alle Empfänger ins Adressbuch
+        contacts = model.contacts_from_invoices(area.get("contacts", []), invoices)
+        companies[key] = {"settings": settings, "invoices": model.link_invoices(invoices, contacts), "contacts": contacts}
     return {"companies": companies}
 
 

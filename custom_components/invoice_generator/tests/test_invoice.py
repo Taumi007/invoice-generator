@@ -84,7 +84,7 @@ assert model.clean_settings({**s, "vat_rates": [20, 10, 0, 10, 13]})["vat_rates"
 assert pdf.render(inv)[:5] == b"%PDF-"
 
 # Ohne Aufenthalt, eigene Steuersätze (z. B. Deutschland), Position »immer am Schluss«
-r = model.clean_settings({**model.default_settings("Gasthaus"), "vat_rates": [0, 7, 19], "manual_number": True, "positions": [
+r = model.clean_settings({**model.default_settings("Gasthaus"), "vat_rates": [0, 7, 19], "number_mode": "manual", "positions": [
     {"name": "Trinkgeld", "unit": "pauschal", "variable": True, "vat": 0, "last": True},
     {"name": "Speisen", "unit": "pauschal", "variable": True, "vat": 7},
     {"name": "Getränke", "unit": "pauschal", "variable": True, "vat": 19},
@@ -122,6 +122,22 @@ assert model.relative_path(bill) == "2026/20261214_Rechnung_4711_Beispiel GmbH.p
 odd = {**inv, "guest": {**inv["guest"], "name": 'A/B: "C" <D>?*.'}}
 assert model.file_name(odd) == "20261214_Rechnung_100_A B C D.pdf"
 assert model.file_name({**inv, "guest": {"name": "///"}}) == "20261214_Rechnung_100.pdf"
+
+# Nummernvergabe: alte Einstellung manual_number wird übernommen, vorgeschlagene Nummern sind änderbar
+assert r["number_mode"] == "manual" and "manual_number" not in r
+assert model.clean_settings({**s, "number_mode": "x"})["number_mode"] == "auto"
+old_store = {"companies": {"a": {"settings": {**{k: v for k, v in s.items() if k != "number_mode"}, "manual_number": True}, "invoices": [], "contacts": []}}}
+assert model.upgrade(old_store)["companies"]["a"]["settings"]["number_mode"] == "manual" and model.upgrade(model.upgrade(old_store)) == model.upgrade(old_store)
+sug = {"settings": {**s, "number_mode": "suggest"}, "invoices": [{"number": 100}]}
+assert model.pick_number(sug, {}) == 101 and model.pick_number(sug, {"number": 150}) == 150
+fails("gibt es schon", lambda: model.pick_number(sug, {"number": 100}))
+assert model.pick_number({**sug, "settings": {**s, "number_mode": "auto"}}, {"number": 150}) == 101
+
+# Empfänger ins Adressbuch, jeweils mit der jüngsten Adresse
+recv = [{"date": "2026-01-01", "guest": {"name": "Anna", "city": "Alt"}}, {"date": "2026-02-01", "guest": {"name": "anna", "city": "Neu"}},
+        {"date": "2026-01-05", "guest": {"name": "Bert"}}, {"date": "2026-01-06", "guest": {"name": "Carl"}}]
+filled = model.contacts_from_invoices([{"id": "c", "name": "Carl"}], recv)
+assert [(c["name"], c.get("city")) for c in filled] == [("Carl", None), ("anna", "Neu"), ("Bert", "")]
 
 # Manuelle Nummern
 till = {"settings": r, "invoices": [{"number": 500}]}
@@ -205,7 +221,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert apt["settings"]["name"] == "Apartment" and apt["settings"]["stay"] and not rest["settings"]["stay"]
     assert [i["company_id"] for i in apt["invoices"]] == ["apartment", "apartment"] and model.next_number(apt) == 627
     assert apt["invoices"][1]["sender"] == s["sender"] and "company" not in apt["invoices"][1] and "area" not in apt["invoices"][1]
-    assert [p["last"] for p in rest["settings"]["positions"]] == [True, True, False] and rest["settings"]["manual_number"] and rest["contacts"][0]["name"] == "Test"
+    assert [p["last"] for p in rest["settings"]["positions"]] == [True, True, False] and rest["settings"]["number_mode"] == "manual" and rest["contacts"][0]["name"] == "Test"
+    assert [c["name"] for c in apt["contacts"]] == ["Max Mustermann"] and all(i["contact_id"] == apt["contacts"][0]["id"] for i in apt["invoices"])
     f = files_mod.Files(cfg / "invoice_generator")
     assert legacy.copy_files(cfg, new, f) == 1 and legacy.copy_files(cfg, new, f) == 0
     assert f.read_pdf(apt["invoices"][1]) == b"%PDF-alt" and f.logo_path("restaurant") and not f.logo_path("apartment")

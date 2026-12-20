@@ -169,7 +169,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
     return h("div", {},
       h("div", { class: "bar" },
         h("button", { class: "primary big", onclick: () => this._startWizard() }, icon("plus"), "Neue Rechnung"),
-        !this.cur.settings.manual_number && h("span", { class: "muted" }, `Nächste Nummer: ${this.cur.next_number}`),
+        this.cur.settings.number_mode !== "manual" && h("span", { class: "muted" }, `Nächste Nummer: ${this.cur.next_number}`),
         h("span", { class: "grow" }),
         this.cur.invoices.length > 0 && h("button", { title: `Alle Rechnungen ${this.name} als ZIP`, onclick: (e) => this._run(e.currentTarget, () => this._download(`zip/${this.cid}`)) }, icon("folder-zip-outline"), "Alle als ZIP")),
       this._finder("invoices", {
@@ -190,7 +190,6 @@ class InvoiceGeneratorPanel extends HTMLElement {
   }
 
   _invoiceRow(inv, deletable) {
-    const last = inv === this.cur.invoices.at(-1);
     return h("div", { class: "row" },
       h("button", { class: "main", title: "Details anzeigen", onclick: () => { this.openInvoice = inv.id; this._render(); this.shadowRoot.querySelector("main").scrollTop = 0; } },
         h("div", { class: "nr" }, String(inv.number)),
@@ -200,8 +199,42 @@ class InvoiceGeneratorPanel extends HTMLElement {
         h("div", { class: "sum" }, eur(inv.gross))),
       h("div", { class: "actions" },
         h("button", { class: "icon", title: "PDF öffnen", onclick: (e) => this._run(e.currentTarget, () => this._open(inv, false)) }, icon("file-pdf-box")),
-        h("button", { class: "icon", title: "PDF herunterladen", onclick: (e) => this._run(e.currentTarget, () => this._open(inv, true)) }, icon("download")),
-        deletable && (last || this.cur.settings.manual_number) && h("button", { class: "icon", title: "Rechnung löschen", onclick: (e) => this._delete(e.currentTarget, inv) }, icon("delete-outline"))));
+        this._menu(inv, deletable && this._deletable(inv))));
+  }
+
+  _deletable(inv) { return this.cur.settings.number_mode === "manual" || inv === this.cur.invoices.at(-1); }
+
+  /** Dreipunkt-Menü einer Rechnung: Herunterladen, auf der Freigabe archivieren, Löschen */
+  _menu(inv, deletable, after) {
+    const items = [
+      ["download", "PDF herunterladen", (b) => this._run(b, () => this._open(inv, true))],
+      ["nas", "Auf NAS archivieren", (b) => this._run(b, () => this._archive(inv))],
+      deletable && ["delete-outline", "Löschen", async (b) => { if (await this._delete(b, inv)) after?.(); }, "danger"],
+    ].filter(Boolean);
+    const list = h("div", { class: "menu-list", role: "menu", hidden: true },
+      items.map(([ic, text, fn, cls]) => h("button", { role: "menuitem", class: cls || "", onclick: (e) => { close(); fn(button); e.stopPropagation(); } }, icon(ic), text)));
+    const close = () => { list.hidden = true; document.removeEventListener("click", outside, true); };
+    const outside = (e) => { if (!e.composedPath().includes(wrap)) close(); };
+    const button = h("button", { class: "icon", title: "Weitere Aktionen", "aria-haspopup": "menu", onclick: () => {
+      if (!list.hidden) return close();
+      this.shadowRoot.querySelectorAll(".menu-list").forEach((m) => { m.hidden = true; });
+      list.hidden = false;
+      document.addEventListener("click", outside, true);
+    } }, icon("dots-vertical"));
+    const wrap = h("div", { class: "menu-wrap", onkeydown: (e) => { if (e.key === "Escape") { close(); button.focus(); } } }, button, list);
+    return wrap;
+  }
+
+  async _archive(inv) {
+    if (!this.cur.settings.export.share) throw new Error("Keine Netzwerkfreigabe eingestellt. Bitte in den Einstellungen unter »Export auf Netzwerkfreigabe« eintragen.");
+    const { copied } = await this._ws("archive", { company: this.cid, invoice_id: inv.id });
+    this._toast(copied ? `Rechnung ${inv.number} liegt jetzt auf der Freigabe.` : `Rechnung ${inv.number} lag schon auf der Freigabe.`);
+  }
+
+  _toast(text) {
+    const t = h("div", { class: "toast", role: "status" }, text);
+    this.shadowRoot.append(t);
+    setTimeout(() => t.remove(), 3500);
   }
 
   /** Suchfeld, Sortierung und Liste; alle Suchwörter müssen vorkommen. Die Auswahl bleibt je Firma erhalten. */
@@ -260,7 +293,8 @@ class InvoiceGeneratorPanel extends HTMLElement {
   // ------------------------------------------------------------ Assistent
   _startWizard() {
     this.draft = {
-      step: 0, arrival: "", departure: "", date: today(), service_date: today(), persons: "2", number: "", contact_id: null,
+      step: 0, arrival: "", departure: "", date: today(), service_date: today(), persons: "2",
+      number: this.cur.settings.number_mode === "suggest" ? String(this.cur.next_number) : "", contact_id: null,
       guest: { salutation: "", name: "", street: "", city: "", country: "" },
       items: this.cur.settings.positions.map((p) => ({ id: p.id, on: p.preselected, price: p.variable ? "" : plain(p.price), basis: "gross", vat: p.vat, total: false, count: p.unit === "piece" ? "1" : null })),
       custom: [],
@@ -279,11 +313,18 @@ class InvoiceGeneratorPanel extends HTMLElement {
   _buttons(back, next) { return h("div", { class: "bar end" }, back, next); }
 
   _stepGuest() {
-    const d = this.draft, g = d.guest, stay = this.stay, manual = this.cur.settings.manual_number;
+    const d = this.draft, g = d.guest, stay = this.stay, mode = this.cur.settings.number_mode, ask = mode !== "auto";
     const contacts = this._sorted();
     const use = (c) => { ADDRESS.forEach((k) => { g[k] = c[k]; }); d.contact_id = c.id; this._render(); };
     const text = (key, props = {}) => h("input", { value: g[key], autocomplete: "off", oninput: (e) => { g[key] = e.target.value; }, ...props });
     const nights = h("div", { class: "hint" });
+    // Höhere Nummer als vorgeschlagen: danach wird von dort weitergezählt
+    const numHint = h("div", { class: "muted small full" });
+    const numberHint = () => {
+      const n = whole(d.number);
+      numHint.textContent = mode === "suggest" && n > this.cur.next_number ? `Danach geht es mit ${n + 1} weiter.` : "";
+    };
+    numberHint();
     const dep = h("input", { type: "date", value: d.departure, onchange: (e) => { d.departure = e.target.value; update(); } });
     const update = () => {
       const n = nightsOf(d.arrival, d.departure);
@@ -297,7 +338,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
     } });
     update();
     const next = () => {
-      if (manual) {
+      if (ask) {
         const n = whole(d.number);
         if (!n) return this._showError("Bitte die Rechnungsnummer eingeben (nur Ziffern).");
         if (this.cur.invoices.some((i) => i.number === n)) return this._showError(`Die Rechnungsnummer ${n} gibt es schon.`);
@@ -310,19 +351,13 @@ class InvoiceGeneratorPanel extends HTMLElement {
       this._step(1);
     };
     return h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); next(); } },
-      manual && [h("h2", {}, "Rechnungsnummer"), h("div", { class: "grid" },
-        field("Nummer, z. B. aus der Registrierkasse", h("input", { inputMode: "numeric", autocomplete: "off", value: d.number, oninput: (e) => { d.number = e.target.value; } }), "wide"))],
+      ask && [h("h2", {}, "Rechnungsnummer"), h("div", { class: "grid" },
+        field(mode === "suggest" ? "Nummer (vorgeschlagen, änderbar)" : "Nummer, z. B. aus der Registrierkasse", h("input", { inputMode: "numeric", autocomplete: "off", value: d.number, oninput: (e) => { d.number = e.target.value; numberHint(); } }), "wide"),
+        numHint)],
       h("h2", {}, stay ? "Gast" : "Empfänger"),
-      contacts.length > 0 && h("div", { class: "pick" }, field("Aus dem Adressbuch", select(
-        [["", "Auswählen …"], ...contacts.map((c) => [c.id, [c.name, c.city].filter(Boolean).join(", ")])], d.contact_id || "",
-        (id) => { const c = contacts.find((x) => x.id === id); if (c) use(c); else d.contact_id = null; }))),
       h("div", { class: "grid" },
         field("Anrede", select(SALUTATIONS.map((s) => [s, s || "Keine"]), g.salutation, (v) => { g.salutation = v; })),
-        field("Name", text("name", { list: "guests", onchange: (e) => {
-          const c = contacts.find((x) => sameName(x.name, e.target.value));
-          if (c && !g.street && !g.city) use(c);
-        } }), "wide"),
-        h("datalist", { id: "guests" }, contacts.map((c) => h("option", { value: c.name }))),
+        field(contacts.length ? "Name – tippen, um im Adressbuch zu suchen" : "Name", this._nameSearch(contacts, use), "wide"),
         field("Straße", text("street"), "full"),
         field("PLZ und Ort", text("city")), field("Land", text("country"), "wide")),
       h("h2", {}, stay ? "Aufenthalt" : "Datum"),
@@ -333,6 +368,35 @@ class InvoiceGeneratorPanel extends HTMLElement {
         field("Rechnungsdatum", h("input", { type: "date", value: d.date, onchange: (e) => { d.date = e.target.value; } })),
         nights),
       this._buttons(h("button", { type: "button", onclick: () => this._go("list") }, "Abbrechen"), h("button", { class: "primary", type: "submit" }, "Weiter")));
+  }
+
+  /** Namensfeld mit Vorschlägen aus dem Adressbuch: alle Wörter müssen in Name, Straße oder Ort vorkommen */
+  _nameSearch(contacts, use) {
+    const g = this.draft.guest;
+    const list = h("div", { class: "suggestions", role: "listbox", hidden: true });
+    let hits = [], active = -1;
+    const show = () => {
+      const words = g.name.toLowerCase().split(/\s+/).filter(Boolean);
+      hits = words.length ? contacts.filter((c) => { const t = [c.name, c.street, c.city].join(" ").toLowerCase(); return words.every((w) => t.includes(w)); }).slice(0, 8) : [];
+      // Steht genau dieser Eintrag schon im Feld, braucht es keinen Vorschlag
+      if (hits.length === 1 && hits[0].id === this.draft.contact_id && sameName(hits[0].name, g.name)) hits = [];
+      active = -1;
+      list.replaceChildren(...hits.map((c, i) => h("div", { role: "option", class: "option", onmousedown: (e) => { e.preventDefault(); use(c); } },
+        h("div", {}, c.name), h("div", { class: "muted small" }, [c.street, c.city, c.country].filter(Boolean).join(", ") || "ohne Adresse"))));
+      list.hidden = !hits.length;
+    };
+    const mark = () => [...list.children].forEach((o, i) => o.classList.toggle("active", i === active));
+    const input = h("input", { value: g.name, autocomplete: "off", role: "combobox", "aria-autocomplete": "list",
+      oninput: (e) => { g.name = e.target.value; if (this.draft.contact_id && !contacts.some((c) => c.id === this.draft.contact_id && sameName(c.name, g.name))) this.draft.contact_id = null; show(); },
+      onfocus: () => contacts.length && show(),
+      onblur: () => setTimeout(() => { list.hidden = true; }, 150),
+      onkeydown: (e) => {
+        if (list.hidden || !hits.length) return;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); active = (active + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; mark(); }
+        else if (e.key === "Enter" && active >= 0) { e.preventDefault(); use(hits[active]); }
+        else if (e.key === "Escape") list.hidden = true;
+      } });
+    return h("div", { class: "combo" }, input, list);
   }
 
   _stepItems() {
@@ -435,7 +499,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
         items.push({ custom: true, name: c.name, price, basis: c.basis, vat: c.vat });
       }
       if (!items.length) return this._showError("Bitte mindestens eine Position anhaken oder hinzufügen.");
-      d.payload = { guest: d.guest, date: d.date, items, contact_id: d.contact_id, ...(this.cur.settings.manual_number ? { number: whole(d.number) } : {}), ...(stay ? { arrival: d.arrival, departure: d.departure, persons: whole(d.persons) } : { service_date: d.service_date }) };
+      d.payload = { guest: d.guest, date: d.date, items, contact_id: d.contact_id, ...(this.cur.settings.number_mode !== "auto" ? { number: whole(d.number) } : {}), ...(stay ? { arrival: d.arrival, departure: d.departure, persons: whole(d.persons) } : { service_date: d.service_date }) };
       await this._run(button, async () => { d.preview = await this._ws("calc", { company: this.cid, draft: d.payload }); this._step(2); });
     };
     const button = h("button", { class: "primary", type: "submit" }, "Weiter");
@@ -462,7 +526,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
   /** Detailseite einer Rechnung: alles, was im PDF steht, ohne es öffnen zu müssen */
   _invoiceView(inv) {
     const back = () => { this.openInvoice = null; this._render(); };
-    const deletable = inv === this.cur.invoices.at(-1) || this.cur.settings.manual_number;
+    const deletable = this._deletable(inv);
     const canShare = !!navigator.canShare?.({ files: [new File([""], "a.pdf", { type: "application/pdf" })] });
     const run = (fn) => (e) => this._run(e.currentTarget, fn);
     const contact = this.cur.contacts.find((c) => c.id === inv.contact_id);
@@ -473,9 +537,8 @@ class InvoiceGeneratorPanel extends HTMLElement {
         h("button", { onclick: back }, icon("arrow-left"), this.tab === "contacts" ? "Zurück" : "Rechnungen"),
         h("span", { class: "grow" }),
         h("button", { class: "primary", onclick: run(() => this._open(inv, false)) }, icon("file-pdf-box"), "PDF öffnen"),
-        h("button", { class: "icon", title: "PDF herunterladen", onclick: run(() => this._open(inv, true)) }, icon("download")),
         canShare && h("button", { class: "icon", title: "PDF teilen", onclick: run(() => this._share(inv)) }, icon("share-variant")),
-        deletable && h("button", { class: "icon", title: "Rechnung löschen", onclick: async (e) => { if (await this._delete(e.currentTarget, inv)) back(); } }, icon("delete-outline"))),
+        this._menu(inv, deletable, back)),
       h("section", { class: "card" },
         h("div", { class: "head-line" }, h("h2", {}, `Rechnung ${inv.number}`), h("span", { class: "big-sum" }, eur(inv.gross))),
         h("div", { class: "grid two facts" },
@@ -567,7 +630,13 @@ class InvoiceGeneratorPanel extends HTMLElement {
     const sum = (c) => own.get(c.id).reduce((s, i) => s + i.gross, 0);
     return h("div", {},
       h("div", { class: "bar" },
-        h("button", { class: "primary big", onclick: () => { this.contact = Object.fromEntries(ADDRESS.map((k) => [k, ""])); this._render(); } }, icon("plus"), "Neue Adresse")),
+        h("button", { class: "primary big", onclick: () => { this.contact = Object.fromEntries(ADDRESS.map((k) => [k, ""])); this._render(); } }, icon("plus"), "Neue Adresse"),
+        this._missingRecipients() > 0 && h("button", { onclick: (e) => this._run(e.currentTarget, async () => {
+          const res = await this._ws("contacts_from_invoices", { company: this.cid });
+          this._setData(res.state);
+          this._render();
+          this._toast(`${res.added} ${res.added === 1 ? "Empfänger" : "Empfänger"} ins Adressbuch übernommen.`);
+        }) }, icon("account-multiple-plus-outline"), `${this._missingRecipients()} Empfänger aus Rechnungen übernehmen`)),
       this._finder("contacts", {
         items: this.cur.contacts,
         text: (c) => ADDRESS.map((k) => c[k]).join(" "),
@@ -587,6 +656,11 @@ class InvoiceGeneratorPanel extends HTMLElement {
         },
         empty: `Das Adressbuch ${this.name} ist leer. Adressen kommen beim Erstellen einer Rechnung automatisch hierher, du kannst sie aber auch selbst anlegen.`,
       }));
+  }
+
+  _missingRecipients() {
+    const known = new Set(this.cur.contacts.map((c) => c.name.toLowerCase()));
+    return new Set(this.cur.invoices.map((i) => i.guest.name.toLowerCase()).filter((n) => !known.has(n))).size;
   }
 
   _contactView(c) {
@@ -802,9 +876,9 @@ class InvoiceGeneratorPanel extends HTMLElement {
       h("section", { class: "card" }, h("h2", {}, "Logo"), logo),
       h("section", { class: "card" },
         h("h2", {}, "Rechnungsnummer"),
-        h("label", { class: "inline" }, h("input", { type: "checkbox", checked: f.manual_number, onchange: (e) => { f.manual_number = e.target.checked; redraw(); } }), "Nummer im Assistenten eingeben, z. B. aus der Registrierkasse"),
-        f.manual_number ? h("p", { class: "muted small" }, "Der Assistent fragt bei jeder Rechnung nach der Nummer und lehnt bereits verwendete ab.") : [h("div", { class: "grid" }, field("Startnummer", h("input", { inputMode: "numeric", value: f.start_number, oninput: (e) => { f.start_number = e.target.value; dirty(); } }))),
-        h("p", { class: "muted small" }, `Die nächste Rechnung bekommt die Nummer ${this.cur.next_number}. Danach zählt sie automatisch weiter. Bereits vergebene Nummern werden nie doppelt verwendet. Jede Firma hat ihren eigenen Nummernkreis.`)]),
+        h("div", { class: "grid" }, field("Vergabe", select([["auto", "Automatisch fortlaufend"], ["suggest", "Vorgeschlagen, im Assistenten änderbar"], ["manual", "Immer von Hand, z. B. aus der Registrierkasse"]], f.number_mode, (v) => { f.number_mode = v; redraw(); }), "full")),
+        f.number_mode === "manual" ? h("p", { class: "muted small" }, "Der Assistent fragt bei jeder Rechnung nach der Nummer und lehnt bereits verwendete ab.") : [h("div", { class: "grid" }, field("Startnummer", h("input", { inputMode: "numeric", value: f.start_number, oninput: (e) => { f.start_number = e.target.value; dirty(); } }))),
+        h("p", { class: "muted small" }, `Die nächste Rechnung bekommt die Nummer ${this.cur.next_number}. Danach zählt sie automatisch weiter. Bereits vergebene Nummern werden nie doppelt verwendet. Jede Firma hat ihren eigenen Nummernkreis.${f.number_mode === "suggest" ? " Gibst du im Assistenten eine höhere Nummer ein, geht es danach von dort weiter." : ""}`)]),
       h("section", { class: "card" },
         h("h2", {}, "Positionen"),
         f.positions.map(position),
@@ -859,7 +933,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .rows { padding: 4px 0; }
 .row { display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 20px; } .row + .row { border-top: 1px solid var(--divider-color, #e0e0e0); }
 .nr { font-weight: 600; min-width: 40px; } .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; } .sum { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 500; }
-.actions { display: flex; min-width: 126px; }
+.actions { display: flex; }
 .steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0 0 16px; }
 .steps li { flex: 1; display: flex; align-items: center; gap: 8px; color: var(--secondary-text-color, #727272); font-size: 14px; }
 .steps b { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--divider-color, #ddd); color: var(--primary-text-color, #212121); flex: none; font-size: 13px; }
@@ -887,6 +961,12 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--primary-co
 .lines td.r { padding-left: 10px; } .lines tr + tr td { border-top: 1px solid var(--divider-color, #eee); } .taxes { margin: 10px 0 0; text-align: right; }
 .cols { gap: 16px; margin-bottom: 0; } .cols .card { margin-bottom: 16px; } .kv { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; } .kv span:last-child { text-align: right; overflow-wrap: anywhere; }
 .center-text { text-align: center; }
+.menu-wrap { position: relative; } .menu-list { position: absolute; right: 0; top: 100%; z-index: 5; min-width: 220px; padding: 6px 0; background: var(--ha-card-background, var(--card-background-color, #fff)); border: 1px solid var(--divider-color, #ddd); border-radius: 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
+.menu-list button { width: 100%; justify-content: flex-start; border: 0; border-radius: 0; font-weight: 400; padding: 0 16px; } .menu-list button:hover { background: color-mix(in srgb, var(--primary-text-color, #212121) 8%, transparent); }
+.menu-list .danger { color: var(--error-color, #db4437); }
+.toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10; max-width: 90vw; padding: 12px 18px; border-radius: 10px; background: var(--primary-text-color, #212121); color: var(--primary-background-color, #fff); box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
+.combo { position: relative; } .suggestions { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; margin-top: 4px; max-height: 320px; overflow-y: auto; background: var(--ha-card-background, var(--card-background-color, #fff)); border: 1px solid var(--divider-color, #ddd); border-radius: 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
+.option { padding: 8px 12px; cursor: pointer; } .option + .option { border-top: 1px solid var(--divider-color, #eee); } .option:hover, .option.active { background: color-mix(in srgb, var(--primary-color, #03a9f4) 14%, transparent); }
 .note { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
 .warning { background: color-mix(in srgb, var(--warning-color, #ffa600) 16%, transparent); border-left: 4px solid var(--warning-color, #ffa600); border-radius: 6px; padding: 12px 14px; text-align: left; }
 .areas .add-company { flex: none; width: 44px; padding: 0; }

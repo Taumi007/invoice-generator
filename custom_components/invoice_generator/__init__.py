@@ -45,7 +45,7 @@ class Book:
     def __init__(self, hass: HomeAssistant, store: Store, data: dict[str, Any]) -> None:
         self.hass = hass
         self.store = store
-        self.data = data
+        self.data = model.upgrade(data)
         self.lock = asyncio.Lock()
         self.files = Files(Path(hass.config.path(DATA_DIR)))
         self.logos: set[str] = set()
@@ -124,8 +124,12 @@ class Book:
             contacts = model.put_contact(company["contacts"], invoice["guest"], contact_id)
             invoice["contact_id"] = contact_id or contacts[-1]["id"]
             invoices = [*model.link_invoices(company["invoices"], company["contacts"]), invoice]
+            settings = company["settings"]
+            # Vorausgefüllte Nummer überschrieben: ab der eingegebenen weiterzählen
+            if settings["number_mode"] == "suggest" and invoice["number"] > model.next_number(company):
+                settings = {**settings, "start_number": invoice["number"] + 1}
             await self._job(self.files.write_pdf, invoice)
-            await self._commit(company_id, contacts=contacts, invoices=invoices)
+            await self._commit(company_id, contacts=contacts, invoices=invoices, settings=settings)
         warning = None
         share = company["settings"]["export"]["share"]
         if share:
@@ -144,11 +148,19 @@ class Book:
             invoice = next((i for i in invoices if i["id"] == invoice_id), None)
             if invoice is None:
                 raise model.InvoiceError("Rechnung nicht gefunden")
-            if not company["settings"]["manual_number"] and invoice is not invoices[-1]:
+            if company["settings"]["number_mode"] != "manual" and invoice is not invoices[-1]:
                 raise model.InvoiceError("Nur die zuletzt erstellte Rechnung kann gelöscht werden")
             await self._commit(company_id, invoices=[i for i in invoices if i["id"] != invoice_id])
             # Eine schon auf die Freigabe kopierte Datei bleibt dort; sie wird nie gelöscht
             await self._job(self.files.delete_pdf, invoice)
+
+    async def archive(self, company_id: str, invoice_id: str) -> bool:
+        """Eine Rechnung auf die Freigabe kopieren; False, wenn sie dort schon liegt."""
+        company = self.company(company_id)
+        invoice = next((i for i in company["invoices"] if i["id"] == invoice_id), None)
+        if invoice is None:
+            raise model.InvoiceError("Rechnung nicht gefunden")
+        return await self._job(self.files.export, company["settings"]["export"]["share"], invoice)
 
     async def check_share(self, share: str) -> str:
         return await self._job(self.files.check_share, share)
@@ -161,8 +173,17 @@ class Book:
     async def save_contact(self, company_id: str, raw: dict[str, Any]) -> None:
         async with self.lock:
             company = self.company(company_id)
-            await self._commit(company_id, contacts=model.put_contact(company["contacts"], raw, raw.get("id")),
-                               invoices=model.link_invoices(company["invoices"], company["contacts"]))
+            contacts = model.put_contact(company["contacts"], raw, raw.get("id"))
+            # Erst mit dem alten Adressbuch verknüpfen (Umbenennung), dann neue Einträge zuordnen
+            invoices = model.link_invoices(model.link_invoices(company["invoices"], company["contacts"]), contacts)
+            await self._commit(company_id, contacts=contacts, invoices=invoices)
+
+    async def contacts_from_invoices(self, company_id: str) -> int:
+        async with self.lock:
+            company = self.company(company_id)
+            contacts = model.contacts_from_invoices(company["contacts"], company["invoices"])
+            await self._commit(company_id, contacts=contacts, invoices=model.link_invoices(company["invoices"], contacts))
+            return len(contacts) - len(company["contacts"])
 
     async def delete_contact(self, company_id: str, contact_id: str) -> None:
         async with self.lock:
@@ -195,7 +216,7 @@ type InvoiceConfigEntry = ConfigEntry[Book]
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     for command in (ws_get, ws_add_company, ws_delete_company, ws_save_settings, ws_logo, ws_set_logo, ws_calc,
                     ws_create, ws_delete, ws_save_contact, ws_delete_contact, ws_import, ws_check_share,
-                    ws_export_missing):
+                    ws_export_missing, ws_archive, ws_contacts_from_invoices):
         websocket_api.async_register_command(hass, command)
     for view in (PdfView, ZipView, ExportView):
         hass.http.register_view(view)
@@ -371,6 +392,17 @@ async def ws_check_share(book: Book, msg) -> Any:
 @_command(COMPANY)
 async def ws_export_missing(book: Book, msg) -> Any:
     return {"copied": await book.export_missing(msg["company"])}
+
+
+@_command({**COMPANY, vol.Required("invoice_id"): str})
+async def ws_archive(book: Book, msg) -> Any:
+    return {"copied": await book.archive(msg["company"], msg["invoice_id"])}
+
+
+@_command(COMPANY)
+async def ws_contacts_from_invoices(book: Book, msg) -> Any:
+    added = await book.contacts_from_invoices(msg["company"])
+    return {"added": added, "state": book.state()}
 
 
 def _download(body: bytes, content_type: str, filename: str) -> web.Response:

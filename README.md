@@ -9,8 +9,9 @@ Erstellt Rechnungen als PDF direkt in Home Assistant, mit eigenem Panel »Rechnu
 - **Beherbergung**: auf Wunsch mit An- und Abreise, Personen und Preisen pro Nacht oder pro Person und Nacht
 - **Positionen** pauschal, pro Stück, pro Person oder pro Nacht; Betrag fest oder im Assistenten abgefragt; Netto und Brutto rechnen live in beide Richtungen, der eingetippte Betrag bleibt auf den Cent genau
 - **Steuersätze je Firma einstellbar**, z. B. 0, 10, 13, 20 (Österreich) oder 0, 7, 19 (Deutschland)
-- **Rechnungsnummer** automatisch fortlaufend oder von Hand, z. B. aus einer Registrierkasse
-- **Adressbuch**: jede Rechnungsadresse wird automatisch übernommen; Kundenansicht mit allen Rechnungen
+- **Rechnungsnummer** automatisch fortlaufend, vorgeschlagen und änderbar (eine höhere Nummer setzt den Zähler weiter) oder immer von Hand, z. B. aus einer Registrierkasse
+- **Adressbuch**: jede Rechnungsadresse wird automatisch übernommen; beim Tippen des Namens schlägt der Assistent passende Einträge vor; Kundenansicht mit allen Rechnungen
+- **Detailseite** je Rechnung mit allen Positionen, Steuern, Empfänger und Absender; Herunterladen, Archivieren auf der Freigabe und Löschen im Dreipunkt-Menü
 - **Export auf eine Netzwerkfreigabe** (z. B. NAS): jede neue Rechnung als `Jahr/yyyymmdd_Rechnung_<Nummer>_<Kunde>.pdf`
 - **Alle Rechnungen einer Firma als ZIP**
 - **Komplett-Export und Import** als JSON: alle Firmen mit Einstellungen, Logos, Adressbüchern und Rechnungsdaten, zum Sichern oder Umziehen

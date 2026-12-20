@@ -18,6 +18,7 @@ files = files_mod.Files(TMP / "data", (TMP / "share",), require_mount=False)
 st = model.empty_store()
 if len(sys.argv) > 2:
     st, logos = model.import_all(st, json.load(open(sys.argv[2])))
+    st = model.upgrade(st)
     for cid, logo in logos.items():
         files.set_logo(cid, logo)
 print("Testordner:", TMP)
@@ -85,12 +86,18 @@ class H(BaseHTTPRequestHandler):
                 C["invoices"] = model.link_invoices(C["invoices"], C["contacts"]); C["contacts"] = model.put_contact(C["contacts"], q["contact"], q["contact"].get("id")); r = state()
             elif t == "delete_contact": C["contacts"] = [c for c in C["contacts"] if c["id"] != q["contact_id"]]; r = state()
             elif t == "check_share": r = {"path": files.check_share(q["share"])}
+            elif t == "archive": r = {"copied": files.export(C["settings"]["export"]["share"], next(i for i in C["invoices"] if i["id"] == q["invoice_id"]))}
+            elif t == "contacts_from_invoices":
+                before = len(C["contacts"]); C["contacts"] = model.contacts_from_invoices(C["contacts"], C["invoices"])
+                C["invoices"] = model.link_invoices(C["invoices"], C["contacts"]); r = {"added": len(C["contacts"]) - before, "state": state()}
             elif t == "export_missing": r = {"copied": files.export_missing(C["settings"]["export"]["share"], C["invoices"])}
             else:
                 r = model.build_invoice(cid, C["settings"], q["draft"], model.pick_number(C, q["draft"]))
                 if t == "create":
                     import uuid
                     r["id"] = uuid.uuid4().hex
+                    if C["settings"]["number_mode"] == "suggest" and r["number"] > model.next_number(C):
+                        C["settings"]["start_number"] = r["number"] + 1
                     match = model.match_contact(C["contacts"], r["guest"]["name"], q["draft"].get("contact_id"))
                     C["contacts"] = model.put_contact(C["contacts"], r["guest"], match)
                     r["contact_id"] = match or C["contacts"][-1]["id"]
