@@ -110,9 +110,9 @@ class Files:
             raise ExportError(f"In die Freigabe »{share}« kann nicht geschrieben werden: {err.strerror or err}") from err
         return str(root)
 
-    def export(self, share: str, invoice: dict[str, Any]) -> bool:
-        """PDF in <Freigabe>/<Jahr>/ ablegen. Vorhandene Dateien bleiben unverändert; True, wenn kopiert."""
-        target = self.share_root(share) / model.relative_path(invoice)
+    def export(self, share: str, invoice: dict[str, Any], folder: str = model.DEFAULT_FOLDER) -> bool:
+        """PDF in <Freigabe>/<Ordner>/ ablegen. Vorhandene Dateien bleiben unverändert; True, wenn kopiert."""
+        target = self.share_root(share) / model.export_path(invoice, folder)
         if target.exists():
             return False
         content = self.read_pdf(invoice)
@@ -122,6 +122,6 @@ class Files:
             raise ExportError(f"Export auf die Freigabe »{share}« fehlgeschlagen: {err.strerror or err}") from err
         return True
 
-    def export_missing(self, share: str, invoices: list[dict[str, Any]]) -> int:
+    def export_missing(self, share: str, invoices: list[dict[str, Any]], folder: str = model.DEFAULT_FOLDER) -> int:
         self.share_root(share)
-        return sum(self.export(share, i) for i in invoices)
+        return sum(self.export(share, i, folder) for i in invoices)

@@ -25,6 +25,10 @@ MAX_COMPANIES = 20
 NUMBER_MODES = ("auto", "suggest", "manual")
 # Name einer Netzwerkfreigabe in Home Assistant (Einstellungen > System > Speicher)
 SHARE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+# Ordner auf der Freigabe: Unterordner mit / getrennt, Platzhalter aus dem Rechnungsdatum
+DEFAULT_FOLDER = "{jahr}"
+FOLDER_FIELDS = ("jahr", "monat", "quartal")
+_FOLDER_PART = re.compile(r"(?:[\w \-.()&+,]|\{(?:" + "|".join(FOLDER_FIELDS) + r")\})+")
 EXPORT_FORMAT = "invoice_generator"
 EXPORT_VERSION = 1
 
@@ -76,7 +80,7 @@ def default_settings(name: str = "", stay: bool = False) -> dict[str, Any]:
     return {
         "name": name, "stay": stay, "number_mode": "auto", "start_number": 1,
         "vat_rates": list(DEFAULT_VAT_RATES), "sender": dict.fromkeys(SENDER_FIELDS, ""),
-        "positions": [], "export": {"share": ""}, "mail": dict(DEFAULT_MAIL),
+        "positions": [], "export": {"share": "", "folder": DEFAULT_FOLDER}, "mail": dict(DEFAULT_MAIL),
     }
 
 
@@ -114,7 +118,9 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
     rates = _vat_rates(raw.get("vat_rates"))
     sender_raw = raw.get("sender") or {}
     sender = {k: _text(sender_raw.get(k), 600 if k == "note" else 120) for k in SENDER_FIELDS}
-    share = _text((raw.get("export") or {}).get("share"), 64)
+    export = raw.get("export") or {}
+    share = _text(export.get("share"), 64)
+    folder = clean_folder(export.get("folder", DEFAULT_FOLDER))
     if share and not SHARE_PATTERN.fullmatch(share):
         raise InvoiceError("Freigabename: nur Buchstaben, Ziffern, Punkt, Binde- und Unterstrich, ohne Leerzeichen")
     positions, seen = [], set()
@@ -145,9 +151,24 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
         else "manual" if raw.get("manual_number") else "auto",
         "start_number": _int(raw.get("start_number"), "Startnummer", 1, MAX_NUMBER),
         "vat_rates": rates, "sender": sender, "positions": positions,
-        "export": {"share": share},
+        "export": {"share": share, "folder": folder},
         "mail": clean_mail(raw.get("mail")),
     }
+
+
+def clean_folder(raw: Any) -> str:
+    """Ordnerpfad auf der Freigabe prüfen, z. B. »Buchhaltung/{jahr}/Ausgang«; leer heißt: direkt in die Freigabe."""
+    text = _text(raw, 200).replace("\\", "/")
+    parts = [p.strip() for p in text.split("/") if p.strip()]
+    if len(parts) > 6:
+        raise InvoiceError("Ordner auf der Freigabe: höchstens 6 Ebenen")
+    for part in parts:
+        unknown = [m for m in re.findall(r"\{([^}]*)\}", part) if m not in FOLDER_FIELDS]
+        if unknown:
+            raise InvoiceError(f"Ordner auf der Freigabe: unbekannter Platzhalter {{{unknown[0]}}}")
+        if part.strip(".") == "" or part.endswith(".") or not _FOLDER_PART.fullmatch(part):
+            raise InvoiceError(f"Ordner auf der Freigabe: »{part}« geht nicht. Erlaubt sind Buchstaben, Ziffern, Leerzeichen und - _ . ( ) & + ,")
+    return "/".join(parts)
 
 
 def clean_mail(raw: Any) -> dict[str, Any]:
@@ -163,9 +184,14 @@ def clean_mail(raw: Any) -> dict[str, Any]:
 
 # ------------------------------------------------------------ Nummern
 
+def _outdated(settings: dict[str, Any]) -> bool:
+    return (not {"number_mode", "mail"} <= settings.keys() or "method" not in settings["mail"]
+            or "folder" not in settings.get("export", {}))
+
+
 def upgrade(store: dict[str, Any]) -> dict[str, Any]:
     """Gespeicherte Daten älterer Versionen auf den aktuellen Stand bringen."""
-    return {**store, "companies": {cid: {**c, "settings": clean_settings(c["settings"])} if not {"number_mode", "mail"} <= c["settings"].keys() or "method" not in c["settings"]["mail"] else c
+    return {**store, "companies": {cid: {**c, "settings": clean_settings(c["settings"])} if _outdated(c["settings"]) else c
                                    for cid, c in store["companies"].items()}}
 
 
@@ -255,8 +281,16 @@ def file_name(invoice: dict[str, Any]) -> str:
 
 
 def relative_path(invoice: dict[str, Any]) -> str:
-    """Jahresordner und Dateiname, gleich für die Ablage in HA und auf der Freigabe."""
+    """Jahresordner und Dateiname für die Ablage in Home Assistant und im ZIP."""
     return f"{invoice['date'][:4]}/{file_name(invoice)}"
+
+
+def export_path(invoice: dict[str, Any], folder: str) -> str:
+    """Pfad auf der Freigabe: eingestellter Ordner mit eingesetztem Datum, dann der feste Dateiname."""
+    year, month = invoice["date"][:4], invoice["date"][5:7]
+    values = {"jahr": year, "monat": month, "quartal": f"Q{(int(month) - 1) // 3 + 1}"}
+    resolved = re.sub(r"\{(\w+)\}", lambda m: values[m.group(1)], folder)
+    return f"{resolved}/{file_name(invoice)}" if resolved else file_name(invoice)
 
 
 # ------------------------------------------------------------ Export und Import

@@ -137,7 +137,7 @@ class Book:
         share = company["settings"]["export"]["share"]
         if share:
             try:
-                await self._job(self.files.export, share, invoice)
+                await self._job(self.files.export, share, invoice, company["settings"]["export"]["folder"])
             except ExportError as err:
                 _LOGGER.warning("Rechnung %s: %s", invoice["number"], err)
                 warning = f"Die Rechnung ist gespeichert, aber nicht auf der Freigabe: {err}"
@@ -163,14 +163,16 @@ class Book:
         invoice = next((i for i in company["invoices"] if i["id"] == invoice_id), None)
         if invoice is None:
             raise model.InvoiceError("Rechnung nicht gefunden")
-        return await self._job(self.files.export, company["settings"]["export"]["share"], invoice)
+        export = company["settings"]["export"]
+        return await self._job(self.files.export, export["share"], invoice, export["folder"])
 
     async def check_share(self, share: str) -> str:
         return await self._job(self.files.check_share, share)
 
     async def export_missing(self, company_id: str) -> int:
         company = self.company(company_id)
-        return await self._job(self.files.export_missing, company["settings"]["export"]["share"], list(company["invoices"]))
+        export = company["settings"]["export"]
+        return await self._job(self.files.export_missing, export["share"], list(company["invoices"]), export["folder"])
 
     # ------------------------------------------------------------ Adressbuch
     async def save_contact(self, company_id: str, raw: dict[str, Any]) -> None:

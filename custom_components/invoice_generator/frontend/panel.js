@@ -14,6 +14,14 @@ const SENDER = [
   ["bank", "Bank"], ["iban", "IBAN"], ["bic", "SWIFT/BIC"],
 ];
 
+/** Wie model.export_path: Ordner auf der Freigabe mit Platzhaltern aus dem Rechnungsdatum */
+function exportPath(inv, folder) {
+  const [year, month] = inv.date.split("-");
+  const values = { jahr: year, monat: month, quartal: `Q${Math.floor((Number(month) - 1) / 3) + 1}` };
+  const dir = folder.replace(/\\/g, "/").split("/").map((p) => p.trim()).filter(Boolean).join("/").replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+  return dir ? `${dir}/${fileName(inv)}` : fileName(inv);
+}
+
 /** Wie model.file_name: yyyymmdd_Rechnung_<Nummer>_<Kunde>.pdf */
 function fileName(inv) {
   const name = inv.guest.name.replace(/[\x00-\x1f<>:"/\\|?*]/g, " ").split(/\s+/).filter(Boolean).join(" ").slice(0, 60).replace(/[ .]+$/, "");
@@ -921,6 +929,10 @@ class InvoiceGeneratorPanel extends HTMLElement {
 
   _shareCard(f, dirty) {
     const status = h("p", { class: "muted small", role: "status" });
+    const sample = h("p", { class: "small path-sample" });
+    const inv = this.cur.invoices.at(-1) || { date: today(), number: this.cur.next_number, guest: { name: "Name" } };
+    const example = () => { sample.textContent = `Beispiel: ${f.export.share.trim() || "Freigabe"}/${exportPath(inv, f.export.folder)}`; };
+    example();
     const check = h("button", { onclick: () => this._run(check, async () => {
       status.textContent = "";
       const { path } = await this._ws("check_share", { share: f.export.share.trim() });
@@ -934,8 +946,12 @@ class InvoiceGeneratorPanel extends HTMLElement {
     }) }, icon("folder-sync-outline"), "Fehlende exportieren");
     return h("section", { class: "card" },
       h("h2", {}, "Export auf Netzwerkfreigabe"),
-      h("p", { class: "muted small" }, "Jede neue Rechnung wird zusätzlich als PDF auf eine Freigabe kopiert, z. B. ein NAS, in einen Ordner je Jahr: 2026/20261214_Rechnung_123_Name.pdf. Die Freigabe richtest du in Home Assistant unter Einstellungen > System > Speicher > Netzwerkspeicher ein. Hier trägst du ihren Namen ein. Leer lassen, um nichts zu exportieren."),
-      h("div", { class: "grid" }, field("Name der Freigabe", h("input", { value: f.export.share, maxLength: 64, autocomplete: "off", placeholder: "z. B. Rechnungen", oninput: (e) => { f.export.share = e.target.value; dirty(); } }), "wide")),
+      h("p", { class: "muted small" }, "Jede neue Rechnung wird zusätzlich als PDF auf eine Freigabe kopiert, z. B. ein NAS. Die Freigabe richtest du in Home Assistant unter Einstellungen > System > Speicher > Netzwerkspeicher ein. Hier trägst du ihren Namen ein. Leer lassen, um nichts zu exportieren."),
+      h("div", { class: "grid" },
+        field("Name der Freigabe", h("input", { value: f.export.share, maxLength: 64, autocomplete: "off", placeholder: "z. B. Rechnungen", oninput: (e) => { f.export.share = e.target.value; dirty(); example(); } }), "wide"),
+        field("Ordner auf der Freigabe", h("input", { value: f.export.folder, maxLength: 200, autocomplete: "off", placeholder: "leer: direkt in die Freigabe", oninput: (e) => { f.export.folder = e.target.value; dirty(); example(); } }), "full")),
+      h("p", { class: "muted small" }, "Unterordner mit / trennen. Platzhalter: ", [["jahr", "2026"], ["monat", "01 bis 12"], ["quartal", "Q1 bis Q4"]].map(([k, v], i) => [i ? ", " : "", h("code", {}, `{${k}}`), ` ${v}`]), ". Fehlende Ordner werden angelegt, der Dateiname ist fest. Bereits exportierte Dateien bleiben nach einer Änderung im alten Ordner liegen."),
+      sample,
       h("div", { class: "bar" }, check, f.export.share && this.cur.invoices.length > 0 && missing),
       status,
       h("p", { class: "muted small" }, "Vorhandene Dateien auf der Freigabe werden nie überschrieben oder gelöscht."));
@@ -985,7 +1001,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
         return { ...p, price };
       });
       const { vat_text, ...settings } = f;
-      this._setData(await this._ws("save_settings", { company: this.cid, settings: { ...settings, export: { share: f.export.share.trim() }, start_number: start, vat_rates, positions } }));
+      this._setData(await this._ws("save_settings", { company: this.cid, settings: { ...settings, export: { share: f.export.share.trim(), folder: f.export.folder }, start_number: start, vat_rates, positions } }));
       this.form = null;
       this.dirty = false;
       this.savedNote = "Gespeichert";
@@ -1078,6 +1094,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .wide { grid-column: span 2; } .full, .hint { grid-column: 1 / -1; } .hint { font-weight: 500; } .hint:empty { display: none; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .field > span { font-size: 13px; color: var(--secondary-text-color, #727272); }
 input:not([type=checkbox]), select, textarea { font: inherit; font-size: 16px; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--input-outlined-idle-border-color, var(--divider-color, #bbb)); border-radius: 8px; background: var(--primary-background-color, #fff); color: inherit; color-scheme: light dark; }
+.path-sample { word-break: break-all; }
 .mail-preview { white-space: pre-wrap; font: inherit; font-size: 14px; margin: 8px 0 0; padding: 12px; border-radius: 8px; background: color-mix(in srgb, var(--primary-text-color, #212121) 6%, transparent); }
 code { font-size: 13px; }
 input:disabled { opacity: .6; }

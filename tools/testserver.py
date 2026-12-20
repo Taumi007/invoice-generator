@@ -86,11 +86,11 @@ class H(BaseHTTPRequestHandler):
                 C["invoices"] = model.link_invoices(C["invoices"], C["contacts"]); C["contacts"] = model.put_contact(C["contacts"], q["contact"], q["contact"].get("id")); r = state()
             elif t == "delete_contact": C["contacts"] = [c for c in C["contacts"] if c["id"] != q["contact_id"]]; r = state()
             elif t == "check_share": r = {"path": files.check_share(q["share"])}
-            elif t == "archive": r = {"copied": files.export(C["settings"]["export"]["share"], next(i for i in C["invoices"] if i["id"] == q["invoice_id"]))}
+            elif t == "archive": r = {"copied": files.export(C["settings"]["export"]["share"], next(i for i in C["invoices"] if i["id"] == q["invoice_id"]), C["settings"]["export"]["folder"])}
             elif t == "contacts_from_invoices":
                 before = len(C["contacts"]); C["contacts"] = model.contacts_from_invoices(C["contacts"], C["invoices"])
                 C["invoices"] = model.link_invoices(C["invoices"], C["contacts"]); r = {"added": len(C["contacts"]) - before, "state": state()}
-            elif t == "export_missing": r = {"copied": files.export_missing(C["settings"]["export"]["share"], C["invoices"])}
+            elif t == "export_missing": r = {"copied": files.export_missing(C["settings"]["export"]["share"], C["invoices"], C["settings"]["export"]["folder"])}
             else:
                 r = model.build_invoice(cid, C["settings"], q["draft"], model.pick_number(C, q["draft"]))
                 if t == "create":
@@ -107,7 +107,7 @@ class H(BaseHTTPRequestHandler):
                     warning = None
                     if C["settings"]["export"]["share"]:
                         try:
-                            files.export(C["settings"]["export"]["share"], r)
+                            files.export(C["settings"]["export"]["share"], r, C["settings"]["export"]["folder"])
                         except files_mod.ExportError as err:
                             warning = f"Die Rechnung ist gespeichert, aber nicht auf der Freigabe: {err}"
                     r = {"invoice": r, "warning": warning, "state": state()}

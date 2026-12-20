@@ -13,7 +13,7 @@ Erstellt Rechnungen als PDF direkt in Home Assistant, mit eigenem Panel »Rechnu
 - **Adressbuch**: jede Rechnungsadresse wird automatisch übernommen; beim Tippen des Namens schlägt der Assistent passende Einträge vor; Kundenansicht mit allen Rechnungen
 - **Detailseite** je Rechnung mit allen Positionen, Steuern, Empfänger und Absender; Herunterladen, Archivieren auf der Freigabe und Löschen im Dreipunkt-Menü
 - **Per E-Mail senden**: fertiger E-Mail-Entwurf mit PDF im Anhang (.eml, z. B. für Outlook unter Windows) oder ein mailto-Link; Empfänger, Betreff und Text aus einer Vorlage je Firma
-- **Export auf eine Netzwerkfreigabe** (z. B. NAS): jede neue Rechnung als `Jahr/yyyymmdd_Rechnung_<Nummer>_<Kunde>.pdf`
+- **Export auf eine Netzwerkfreigabe** (z. B. NAS): jede neue Rechnung als `yyyymmdd_Rechnung_<Nummer>_<Kunde>.pdf` in einem einstellbaren Ordner, z. B. `{jahr}` oder `Buchhaltung/{jahr}/{quartal}`
 - **Alle Rechnungen einer Firma als ZIP**
 - **Komplett-Export und Import** als JSON: alle Firmen mit Einstellungen, Logos, Adressbüchern und Rechnungsdaten, zum Sichern oder Umziehen
 
@@ -38,6 +38,7 @@ Beim ersten Öffnen des Panels legst du eine Firma an. In den Einstellungen der 
 
 1. In Home Assistant unter Einstellungen > System > Speicher > Netzwerkspeicher hinzufügen eine Freigabe einrichten, Verwendung »Freigabe« (`/share/<Name>`) oder »Medien« (`/media/<Name>`).
 2. Im Panel in den Einstellungen der Firma den Namen dieser Freigabe eintragen und »Verbindung prüfen«.
+3. Optional den Ordner auf der Freigabe anpassen, Unterordner mit `/` getrennt. Platzhalter: `{jahr}`, `{monat}` (01–12), `{quartal}` (Q1–Q4). Standard ist `{jahr}`, leer heißt direkt in die Freigabe. Der Dateiname ist fest.
 
 Ab dann wird jede neue Rechnung zusätzlich auf die Freigabe kopiert. Ist sie nicht erreichbar, wird die Rechnung trotzdem erstellt und das Panel zeigt einen Hinweis; mit »Fehlende exportieren« holst du das nach. Dateien auf der Freigabe werden nie überschrieben oder gelöscht.
 

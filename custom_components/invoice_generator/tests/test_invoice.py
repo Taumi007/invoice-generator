@@ -257,6 +257,29 @@ assert model.upgrade(no_mail)["companies"]["a"]["settings"]["mail"]["download"] 
 v12 = {"companies": {"a": {"settings": {**s, "mail": {"subject": "X", "body": "", "download": False}}, "invoices": [], "contacts": []}}}
 assert model.upgrade(v12)["companies"]["a"]["settings"]["mail"] == {"subject": "X", "body": "", "method": "mailto", "download": False}
 
+# Ordner auf der Freigabe
+assert s["export"] == {"share": "", "folder": "{jahr}"}
+assert model.clean_folder(" Buchhaltung \\ {jahr} / Ausgang (Rechnungen) / ") == "Buchhaltung/{jahr}/Ausgang (Rechnungen)"
+assert model.clean_folder("") == "" and model.clean_folder("Rechnungen Büro/{jahr}-{monat}") == "Rechnungen Büro/{jahr}-{monat}"
+for bad, why in (("../x", "geht nicht"), ("a/./b", "geht nicht"), ("a/b:c", "geht nicht"), ("{tag}", "unbekannter Platzhalter"),
+                 ("a/b/c/d/e/f/g", "6 Ebenen"), ("x.", "geht nicht"), ("{jahr", "geht nicht")):
+    fails(why, lambda bad=bad: model.clean_folder(bad))
+dated = {**inv, "date": "2026-08-03"}
+assert model.export_path(dated, "Buchhaltung/{jahr}/{quartal}/{monat}") == f"Buchhaltung/2026/Q3/08/{model.file_name(dated)}"
+assert model.export_path(dated, "") == model.file_name(dated)
+assert model.export_path(dated, "{jahr}") == model.relative_path(dated)
+v13 = {"companies": {"a": {"settings": {**s, "export": {"share": "NAS"}}, "invoices": [], "contacts": []}}}
+assert model.upgrade(v13)["companies"]["a"]["settings"]["export"] == {"share": "NAS", "folder": "{jahr}"}
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "share" / "NAS").mkdir(parents=True)
+    fs = files_mod.Files(root / "data", (root / "share",), require_mount=False)
+    stored = {**dated, "id": "f1", "company_id": "fw"}
+    fs.write_pdf(stored)
+    assert fs.export("NAS", stored, "Buchhaltung/{jahr}") and (root / "share/NAS/Buchhaltung/2026" / model.file_name(dated)).is_file()
+    assert not fs.export("NAS", stored, "Buchhaltung/{jahr}")
+    assert fs.export_missing("NAS", [stored], "") == 1 and (root / "share/NAS" / model.file_name(dated)).is_file()
+
 if len(sys.argv) > 1:
     Path(sys.argv[1]).write_bytes(pdf.render(inv))
     Path(sys.argv[1] + ".hard.pdf").write_bytes(pdf.render(hard))
