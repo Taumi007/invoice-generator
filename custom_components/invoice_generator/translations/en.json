@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Invoice Generator",
+        "description": "Creates invoices as PDF for one or more companies. Companies, items and numbers are configured in the \"Rechnungen\" panel."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Invoice Generator is already set up."
+    }
+  }
+}

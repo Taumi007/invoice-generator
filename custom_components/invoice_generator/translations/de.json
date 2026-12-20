@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Invoice Generator einrichten",
+        "description": "Erstellt Rechnungen als PDF für eine oder mehrere Firmen. Firmen, Positionen und Nummern stellst du im Panel »Rechnungen« ein."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Invoice Generator ist bereits eingerichtet."
+    }
+  }
+}
