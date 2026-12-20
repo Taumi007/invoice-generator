@@ -29,7 +29,8 @@ def convert(old: dict[str, Any]) -> dict[str, Any]:
             "name": NAMES.get(key, key.title()), "stay": key in STAY,
             "manual_number": s.get("manual_number", False), "start_number": s["start_number"],
             "vat_rates": rates, "sender": s["company"], "export": {"share": ""},
-            "positions": [{**p, "last": p["id"] == OLD_TIP} for p in s["positions"]],
+            # Trinkgeld stand in der alten Version immer am Schluss, ob vorgegeben oder selbst angelegt
+            "positions": [{**p, "last": p["id"] == OLD_TIP or p["name"].strip().casefold() == OLD_TIP} for p in s["positions"]],
         })
         invoices = []
         for inv in area["invoices"]:

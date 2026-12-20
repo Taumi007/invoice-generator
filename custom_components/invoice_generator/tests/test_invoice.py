@@ -192,7 +192,7 @@ with tempfile.TemporaryDirectory() as tmp:
     old_tip = {"id": "trinkgeld", "name": "Trinkgeld", "unit": "pauschal", "variable": True, "price": None, "vat": 0, "preselected": False}
     old_data = {"areas": {
         "apartment": {"settings": old_settings, "invoices": [v01, {**old_inv, "area": "apartment"}], "contacts": []},
-        "restaurant": {"settings": {"start_number": 1, "manual_number": True, "company": s["sender"], "positions": [old_tip]},
+        "restaurant": {"settings": {"start_number": 1, "manual_number": True, "company": s["sender"], "positions": [old_tip, {**old_tip, "id": "3d34716e", "name": "Trinkgeld "}, {**old_tip, "id": "e", "name": "Essen"}]},
                        "invoices": [], "contacts": [{"id": "c", "name": "Test"}]}}}
     (cfg / ".storage").mkdir()
     (cfg / ".storage/apartment_rechnungen").write_text(json.dumps({"version": 3, "data": old_data}))
@@ -205,7 +205,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert apt["settings"]["name"] == "Apartment" and apt["settings"]["stay"] and not rest["settings"]["stay"]
     assert [i["company_id"] for i in apt["invoices"]] == ["apartment", "apartment"] and model.next_number(apt) == 627
     assert apt["invoices"][1]["sender"] == s["sender"] and "company" not in apt["invoices"][1] and "area" not in apt["invoices"][1]
-    assert rest["settings"]["positions"][0]["last"] and rest["settings"]["manual_number"] and rest["contacts"][0]["name"] == "Test"
+    assert [p["last"] for p in rest["settings"]["positions"]] == [True, True, False] and rest["settings"]["manual_number"] and rest["contacts"][0]["name"] == "Test"
     f = files_mod.Files(cfg / "invoice_generator")
     assert legacy.copy_files(cfg, new, f) == 1 and legacy.copy_files(cfg, new, f) == 0
     assert f.read_pdf(apt["invoices"][1]) == b"%PDF-alt" and f.logo_path("restaurant") and not f.logo_path("apartment")
