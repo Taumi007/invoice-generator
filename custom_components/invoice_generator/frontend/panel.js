@@ -53,6 +53,54 @@ function mailto(to, subject, body) {
   const enc = (t) => encodeURIComponent(t.replace(/\r?\n/g, "\r\n"));
   return `mailto:${to}?subject=${enc(subject)}${body ? `&body=${enc(body)}` : ""}`;
 }
+/** UTF-8-Text als Base64 */
+function b64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+const wrap76 = (t) => t.match(/.{1,76}/g)?.join("\r\n") || "";
+const headerWord = (t) => (/^[\x20-\x7e]*$/.test(t) ? t : `=?UTF-8?B?${b64(t)}?=`);
+const escapeHtml = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+/** E-Mail-Entwurf (.eml) mit PDF im Anhang. X-Unsent lässt Outlook ihn als neue, noch nicht gesendete Mail öffnen. */
+function emlDraft({ to, subject, body, pdf, name }) {
+  const mixed = `=_ig_mixed_${Math.random().toString(36).slice(2)}`, alt = `=_ig_alt_${Math.random().toString(36).slice(2)}`;
+  const html = `<html><head><meta charset="utf-8"></head><body><div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${escapeHtml(body).replace(/\n/g, "<br>\r\n")}</div></body></html>`;
+  return [
+    to && `To: ${to}`,
+    `Subject: ${headerWord(subject)}`,
+    "X-Unsent: 1",
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/mixed; boundary="${mixed}"`,
+    "",
+    `--${mixed}`,
+    `Content-Type: multipart/alternative; boundary="${alt}"`,
+    "",
+    `--${alt}`,
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrap76(b64(body.replace(/\r?\n/g, "\r\n"))),
+    `--${alt}`,
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    wrap76(b64(html)),
+    `--${alt}--`,
+    "",
+    `--${mixed}`,
+    `Content-Type: application/pdf; name="${headerWord(name)}"`,
+    "Content-Transfer-Encoding: base64",
+    `Content-Disposition: attachment; filename="${headerWord(name)}"`,
+    "",
+    wrap76(pdf),
+    `--${mixed}--`,
+    "",
+  ].filter((l) => l !== false && l !== null && l !== undefined).join("\r\n");
+}
+
 const validEmail = (t) => !t || /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(t);
 
 const whole = (text) => (/^\d+$/.test(String(text).trim()) ? Number(text) : null);
@@ -250,8 +298,26 @@ class InvoiceGeneratorPanel extends HTMLElement {
   async _mail(inv) {
     const m = this.cur.settings.mail;
     const to = this._emailOf(inv);
+    const subject = mailText(m.subject || "Rechnung {nummer}", inv), body = mailText(m.body, inv);
+    if (m.method === "eml") {
+      const resp = await fetch(await this._signed(inv));
+      if (!resp.ok) throw new Error("PDF konnte nicht geladen werden");
+      const blob = await resp.blob();
+      const pdf = await new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1]); r.onerror = fail; r.readAsDataURL(blob); });
+      const url = URL.createObjectURL(new Blob([emlDraft({ to, subject, body, pdf, name: fileName(inv) })], { type: "message/rfc822" }));
+      // Dateiname nur aus ASCII-Zeichen: Umlaute im download-Attribut übernimmt nicht jeder Browser
+      const ascii = fileName(inv).replace(/\.pdf$/, ".eml").replace(/[äöüÄÖÜß]/g, (c) => ({ ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss" })[c])
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "_");
+      const a = h("a", { href: url, download: ascii });
+      this.shadowRoot.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      this._toast("E-Mail-Entwurf mit PDF ist heruntergeladen. Datei öffnen, dann geht er in Outlook auf.");
+      return;
+    }
     if (m.download) await this._open(inv, true);
-    const a = h("a", { href: mailto(to, mailText(m.subject || "Rechnung {nummer}", inv), mailText(m.body, inv)) });
+    const a = h("a", { href: mailto(to, subject, body) });
     this.shadowRoot.append(a);
     a.click();
     a.remove();
@@ -840,12 +906,15 @@ class InvoiceGeneratorPanel extends HTMLElement {
     const edit = (key) => (e) => { m[key] = e.target.value; dirty(); show(); };
     return h("section", { class: "card" },
       h("h2", {}, "E-Mail"),
-      h("p", { class: "muted small" }, "»Per E-Mail senden« öffnet eine neue E-Mail in deinem Mailprogramm, z. B. Outlook, mit Empfänger, Betreff und Text. Ein mailto-Link kann keine Dateien anhängen. Deshalb wird das PDF auf Wunsch gleichzeitig heruntergeladen, und du ziehst es in die Mail."),
+      h("div", { class: "grid" }, field("Versand", select([["eml", "Entwurf mit PDF im Anhang (.eml), z. B. für Outlook unter Windows"], ["mailto", "E-Mail-Link (mailto), PDF separat anhängen"]], m.method, (v) => { m.method = v; dirty(); this._render(); }), "full")),
+      h("p", { class: "muted small" }, m.method === "eml"
+        ? "»Per E-Mail senden« lädt einen fertigen Entwurf mit Empfänger, Betreff, Text und dem PDF im Anhang herunter. Öffnest du die Datei, geht in Outlook eine neue Mail auf, die du nur noch absendest. Dafür muss Outlook unter Windows das Standardprogramm für .eml-Dateien sein."
+        : "»Per E-Mail senden« öffnet eine neue E-Mail in deinem Mailprogramm mit Empfänger, Betreff und Text. Ein mailto-Link kann keine Dateien anhängen. Deshalb wird das PDF auf Wunsch gleichzeitig heruntergeladen, und du ziehst es in die Mail."),
       h("div", { class: "grid" },
         field("Betreff", h("input", { value: m.subject, maxLength: 200, placeholder: "Rechnung {nummer}", oninput: edit("subject") }), "full")),
       field("Text", h("textarea", { rows: 10, maxLength: 2000, value: m.body, oninput: edit("body") })),
       h("p", { class: "muted small" }, "Platzhalter: ", MAIL_FIELDS.map(([k, label], i) => [i ? ", " : "", h("code", {}, `{${k}}`), ` ${label}`])),
-      h("label", { class: "inline" }, h("input", { type: "checkbox", checked: m.download, onchange: (e) => { m.download = e.target.checked; dirty(); } }), "PDF dabei herunterladen"),
+      m.method === "mailto" && h("label", { class: "inline" }, h("input", { type: "checkbox", checked: m.download, onchange: (e) => { m.download = e.target.checked; dirty(); } }), "PDF dabei herunterladen"),
       sample && h("p", { class: "muted small" }, `Vorschau mit Rechnung ${sample.number}:`),
       preview);
   }

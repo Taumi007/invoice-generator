@@ -16,7 +16,8 @@ EMAIL_PATTERN = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
 SENDER_FIELDS = ("owner", "street", "city", "country", "company", "phone", "website", "email",
                  "bank", "iban", "bic", "uid", "note")
 DEFAULT_VAT_RATES = (0, 10, 13, 20)
-DEFAULT_MAIL = {"subject": "", "body": "", "download": True}
+MAIL_METHODS = ("mailto", "eml")
+DEFAULT_MAIL = {"subject": "", "body": "", "method": "mailto", "download": True}
 MAX_NUMBER = 999_999_999_999
 MAX_CENTS = 100_000_000
 MAX_COMPANIES = 20
@@ -150,9 +151,13 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def clean_mail(raw: Any) -> dict[str, Any]:
-    """Vorlage für die E-Mail zur Rechnung; leer heißt: nur der Betreff mit der Nummer."""
+    """Vorlage für die E-Mail zur Rechnung; leer heißt: nur der Betreff mit der Nummer.
+
+    method: "mailto" öffnet einen Link (ohne Anhang), "eml" lädt einen Entwurf mit dem PDF im Anhang herunter.
+    """
     raw = raw if isinstance(raw, dict) else {}
     return {"subject": _text(raw.get("subject"), 200), "body": _lines(raw.get("body"), 2000),
+            "method": raw.get("method") if raw.get("method") in MAIL_METHODS else "mailto",
             "download": bool(raw.get("download", True))}
 
 
@@ -160,7 +165,7 @@ def clean_mail(raw: Any) -> dict[str, Any]:
 
 def upgrade(store: dict[str, Any]) -> dict[str, Any]:
     """Gespeicherte Daten älterer Versionen auf den aktuellen Stand bringen."""
-    return {**store, "companies": {cid: {**c, "settings": clean_settings(c["settings"])} if not {"number_mode", "mail"} <= c["settings"].keys() else c
+    return {**store, "companies": {cid: {**c, "settings": clean_settings(c["settings"])} if not {"number_mode", "mail"} <= c["settings"].keys() or "method" not in c["settings"]["mail"] else c
                                    for cid, c in store["companies"].items()}}
 
 

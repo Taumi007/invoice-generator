@@ -12,7 +12,7 @@ Erstellt Rechnungen als PDF direkt in Home Assistant, mit eigenem Panel »Rechnu
 - **Rechnungsnummer** automatisch fortlaufend, vorgeschlagen und änderbar (eine höhere Nummer setzt den Zähler weiter) oder immer von Hand, z. B. aus einer Registrierkasse
 - **Adressbuch**: jede Rechnungsadresse wird automatisch übernommen; beim Tippen des Namens schlägt der Assistent passende Einträge vor; Kundenansicht mit allen Rechnungen
 - **Detailseite** je Rechnung mit allen Positionen, Steuern, Empfänger und Absender; Herunterladen, Archivieren auf der Freigabe und Löschen im Dreipunkt-Menü
-- **Per E-Mail senden**: öffnet eine neue E-Mail im Standard-Mailprogramm (z. B. Outlook) mit Empfänger, Betreff und Text aus einer Vorlage je Firma; das PDF wird dazu heruntergeladen
+- **Per E-Mail senden**: fertiger E-Mail-Entwurf mit PDF im Anhang (.eml, z. B. für Outlook unter Windows) oder ein mailto-Link; Empfänger, Betreff und Text aus einer Vorlage je Firma
 - **Export auf eine Netzwerkfreigabe** (z. B. NAS): jede neue Rechnung als `Jahr/yyyymmdd_Rechnung_<Nummer>_<Kunde>.pdf`
 - **Alle Rechnungen einer Firma als ZIP**
 - **Komplett-Export und Import** als JSON: alle Firmen mit Einstellungen, Logos, Adressbüchern und Rechnungsdaten, zum Sichern oder Umziehen
@@ -43,7 +43,10 @@ Ab dann wird jede neue Rechnung zusätzlich auf die Freigabe kopiert. Ist sie ni
 
 ### E-Mail
 
-Im Adressbuch und im Assistenten gibt es ein Feld für die E-Mail-Adresse. In den Einstellungen der Firma legst du Betreff und Text der E-Mail fest. Platzhalter: `{nummer}`, `{datum}`, `{betrag}`, `{name}`, `{zeitraum}` (Aufenthalt bzw. Leistungsdatum), `{absender}`. Am Ende des Assistenten, auf der Detailseite und im Dreipunkt-Menü öffnet »Per E-Mail senden« die fertige E-Mail über einen `mailto:`-Link. Anhänge kann ein solcher Link nicht mitgeben; deshalb wird das PDF auf Wunsch gleichzeitig heruntergeladen.
+Im Adressbuch und im Assistenten gibt es ein Feld für die E-Mail-Adresse. In den Einstellungen der Firma legst du Betreff und Text der E-Mail fest. Platzhalter: `{nummer}`, `{datum}`, `{betrag}`, `{name}`, `{zeitraum}` (Aufenthalt bzw. Leistungsdatum), `{absender}`. »Per E-Mail senden« gibt es am Ende des Assistenten, auf der Detailseite und im Dreipunkt-Menü. Unter »Versand« wählst du, wie die E-Mail entsteht:
+
+- **Entwurf mit PDF im Anhang (.eml)**: Das Panel lädt eine E-Mail-Datei mit Empfänger, Betreff, Text und dem PDF herunter. Outlook unter Windows öffnet sie dank `X-Unsent: 1` als neue Mail, die du nur noch absendest. Dafür muss Outlook das Standardprogramm für .eml-Dateien sein.
+- **E-Mail-Link (mailto)**: öffnet das Standard-Mailprogramm auf jedem Gerät. Anhänge kann ein solcher Link nicht mitgeben; deshalb wird das PDF auf Wunsch gleichzeitig heruntergeladen.
 
 ## Daten
 

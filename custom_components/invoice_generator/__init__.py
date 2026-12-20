@@ -12,6 +12,7 @@ import logging
 from pathlib import Path
 from typing import Any
 import uuid
+from urllib.parse import quote
 import zipfile
 
 from aiohttp import web
@@ -465,8 +466,10 @@ class PdfView(HomeAssistantView):
         if book is None or invoice is None:
             return self.json_message("Rechnung nicht gefunden", HTTPStatus.NOT_FOUND)
         body = await hass.async_add_executor_job(book.files.read_pdf, invoice)
-        name = model.file_name(invoice).encode("ascii", "replace").decode().replace('"', "")
+        name = model.file_name(invoice)
+        ascii_name = name.encode("ascii", "replace").decode().replace('"', "").replace("?", "_")
         return web.Response(body=body, content_type="application/pdf", headers={
-            "Content-Disposition": f'inline; filename="{name}"',
+            # filename* (RFC 6266) mit Umlauten, filename als Rückfall für ältere Programme
+            "Content-Disposition": f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}",
             "Cache-Control": "private, no-store",
         })

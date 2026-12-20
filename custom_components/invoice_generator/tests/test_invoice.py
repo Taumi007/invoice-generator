@@ -248,11 +248,14 @@ fails("ungültig", lambda: model.put_contact([], {"name": "Anna", "email": "anna
 fails("ungültig", lambda: model.put_contact([], {"name": "Anna", "email": "a@b.at, c@d.at"}, None))
 assert model.put_contact([], {"name": "Anna"}, None)[0]["email"] == ""
 assert model.build_invoice("fw", s, draft(guest={"name": "A", "email": "a@b.at"}), 5)["guest"]["email"] == "a@b.at"
-assert s["mail"] == {"subject": "", "body": "", "download": True}
-tpl = model.clean_settings({**s, "mail": {"subject": " Rechnung  {nummer} ", "body": "Hallo,  \r\n\r\n\r\n\nanbei {nummer}.\n", "download": False}})["mail"]
-assert tpl == {"subject": "Rechnung {nummer}", "body": "Hallo,\n\nanbei {nummer}.", "download": False}, tpl
+assert s["mail"] == {"subject": "", "body": "", "method": "mailto", "download": True}
+tpl = model.clean_settings({**s, "mail": {"subject": " Rechnung  {nummer} ", "body": "Hallo,  \r\n\r\n\r\n\nanbei {nummer}.\n", "method": "eml", "download": False}})["mail"]
+assert tpl == {"subject": "Rechnung {nummer}", "body": "Hallo,\n\nanbei {nummer}.", "method": "eml", "download": False}, tpl
+assert model.clean_mail({"method": "fax"})["method"] == "mailto"
 no_mail = {"companies": {"a": {"settings": {k: v for k, v in s.items() if k != "mail"}, "invoices": [], "contacts": []}}}
 assert model.upgrade(no_mail)["companies"]["a"]["settings"]["mail"]["download"] is True
+v12 = {"companies": {"a": {"settings": {**s, "mail": {"subject": "X", "body": "", "download": False}}, "invoices": [], "contacts": []}}}
+assert model.upgrade(v12)["companies"]["a"]["settings"]["mail"] == {"subject": "X", "body": "", "method": "mailto", "download": False}
 
 if len(sys.argv) > 1:
     Path(sys.argv[1]).write_bytes(pdf.render(inv))
