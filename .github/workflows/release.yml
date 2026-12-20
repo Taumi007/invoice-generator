@@ -1,0 +1,42 @@
+name: Release
+
+# Bei jedem Push auf main: gibt es zur Version aus manifest.json noch kein Release,
+# wird es angelegt (Tag v<Version>). Für ein neues Release also die Version erhöhen.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version lesen
+        id: version
+        run: |
+          VERSION=$(python3 -c 'import json; print(json.load(open("custom_components/invoice_generator/manifest.json"))["version"])')
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Tests
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          pip install fpdf2==2.9.0
+          python -B custom_components/invoice_generator/tests/test_invoice.py
+      - name: ZIP bauen
+        if: steps.version.outputs.exists == 'false'
+        run: cd custom_components/invoice_generator && zip -r ../../invoice_generator.zip . -x '*/__pycache__/*' 'tests/*'
+      - name: Release anlegen
+        if: steps.version.outputs.exists == 'false'
+        run: gh release create "${{ steps.version.outputs.tag }}" invoice_generator.zip --target "$GITHUB_SHA" --title "${{ steps.version.outputs.tag }}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
