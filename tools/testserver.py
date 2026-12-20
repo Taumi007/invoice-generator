@@ -99,7 +99,8 @@ class H(BaseHTTPRequestHandler):
                     if C["settings"]["number_mode"] == "suggest" and r["number"] > model.next_number(C):
                         C["settings"]["start_number"] = r["number"] + 1
                     match = model.match_contact(C["contacts"], r["guest"]["name"], q["draft"].get("contact_id"))
-                    C["contacts"] = model.put_contact(C["contacts"], r["guest"], match)
+                    known = next((c for c in C["contacts"] if c["id"] == match), {})
+                    C["contacts"] = model.put_contact(C["contacts"], {**r["guest"], "email": r["guest"]["email"] or known.get("email", "")}, match)
                     r["contact_id"] = match or C["contacts"][-1]["id"]
                     files.write_pdf(r)
                     C["invoices"].append(r)

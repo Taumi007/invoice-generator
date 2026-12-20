@@ -241,6 +241,19 @@ many = {**s, "sender": {**s["sender"], "note": "Vielen Dank für Ihren Aufenthal
                        "variable": False, "price": 123456, "vat": s["vat_rates"][i % 4], "preselected": True} for i in range(30)]}
 hard = model.build_invoice("fw", model.clean_settings(many), draft(guest={"name": "Łukasz Şahin-Dvořák Đorđević"},
                            items=[{"id": f"p{i}"} for i in range(30)]), 99999999)
+# E-Mail: Adresse im Adressbuch und in der Rechnung, Vorlage in den Einstellungen
+mailed = model.put_contact([], {"name": "Anna", "email": " anna@example.org "}, None)
+assert mailed[0]["email"] == "anna@example.org"
+fails("ungültig", lambda: model.put_contact([], {"name": "Anna", "email": "anna@"}, None))
+fails("ungültig", lambda: model.put_contact([], {"name": "Anna", "email": "a@b.at, c@d.at"}, None))
+assert model.put_contact([], {"name": "Anna"}, None)[0]["email"] == ""
+assert model.build_invoice("fw", s, draft(guest={"name": "A", "email": "a@b.at"}), 5)["guest"]["email"] == "a@b.at"
+assert s["mail"] == {"subject": "", "body": "", "download": True}
+tpl = model.clean_settings({**s, "mail": {"subject": " Rechnung  {nummer} ", "body": "Hallo,  \r\n\r\n\r\n\nanbei {nummer}.\n", "download": False}})["mail"]
+assert tpl == {"subject": "Rechnung {nummer}", "body": "Hallo,\n\nanbei {nummer}.", "download": False}, tpl
+no_mail = {"companies": {"a": {"settings": {k: v for k, v in s.items() if k != "mail"}, "invoices": [], "contacts": []}}}
+assert model.upgrade(no_mail)["companies"]["a"]["settings"]["mail"]["download"] is True
+
 if len(sys.argv) > 1:
     Path(sys.argv[1]).write_bytes(pdf.render(inv))
     Path(sys.argv[1] + ".hard.pdf").write_bytes(pdf.render(hard))

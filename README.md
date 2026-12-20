@@ -12,6 +12,7 @@ Erstellt Rechnungen als PDF direkt in Home Assistant, mit eigenem Panel »Rechnu
 - **Rechnungsnummer** automatisch fortlaufend, vorgeschlagen und änderbar (eine höhere Nummer setzt den Zähler weiter) oder immer von Hand, z. B. aus einer Registrierkasse
 - **Adressbuch**: jede Rechnungsadresse wird automatisch übernommen; beim Tippen des Namens schlägt der Assistent passende Einträge vor; Kundenansicht mit allen Rechnungen
 - **Detailseite** je Rechnung mit allen Positionen, Steuern, Empfänger und Absender; Herunterladen, Archivieren auf der Freigabe und Löschen im Dreipunkt-Menü
+- **Per E-Mail senden**: öffnet eine neue E-Mail im Standard-Mailprogramm (z. B. Outlook) mit Empfänger, Betreff und Text aus einer Vorlage je Firma; das PDF wird dazu heruntergeladen
 - **Export auf eine Netzwerkfreigabe** (z. B. NAS): jede neue Rechnung als `Jahr/yyyymmdd_Rechnung_<Nummer>_<Kunde>.pdf`
 - **Alle Rechnungen einer Firma als ZIP**
 - **Komplett-Export und Import** als JSON: alle Firmen mit Einstellungen, Logos, Adressbüchern und Rechnungsdaten, zum Sichern oder Umziehen
@@ -39,6 +40,10 @@ Beim ersten Öffnen des Panels legst du eine Firma an. In den Einstellungen der 
 2. Im Panel in den Einstellungen der Firma den Namen dieser Freigabe eintragen und »Verbindung prüfen«.
 
 Ab dann wird jede neue Rechnung zusätzlich auf die Freigabe kopiert. Ist sie nicht erreichbar, wird die Rechnung trotzdem erstellt und das Panel zeigt einen Hinweis; mit »Fehlende exportieren« holst du das nach. Dateien auf der Freigabe werden nie überschrieben oder gelöscht.
+
+### E-Mail
+
+Im Adressbuch und im Assistenten gibt es ein Feld für die E-Mail-Adresse. In den Einstellungen der Firma legst du Betreff und Text der E-Mail fest. Platzhalter: `{nummer}`, `{datum}`, `{betrag}`, `{name}`, `{zeitraum}` (Aufenthalt bzw. Leistungsdatum), `{absender}`. Am Ende des Assistenten, auf der Detailseite und im Dreipunkt-Menü öffnet »Per E-Mail senden« die fertige E-Mail über einen `mailto:`-Link. Anhänge kann ein solcher Link nicht mitgeben; deshalb wird das PDF auf Wunsch gleichzeitig heruntergeladen.
 
 ## Daten
 

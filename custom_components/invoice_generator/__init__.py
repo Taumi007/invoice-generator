@@ -121,7 +121,9 @@ class Book:
             company = self.company(company_id)
             # Die Adresse kommt immer ins Adressbuch; ein Eintrag mit gleichem Namen wird aktualisiert
             contact_id = model.match_contact(company["contacts"], invoice["guest"]["name"], draft.get("contact_id"))
-            contacts = model.put_contact(company["contacts"], invoice["guest"], contact_id)
+            # Ohne Angabe im Assistenten bleibt eine bekannte E-Mail-Adresse im Adressbuch stehen
+            known = next((c for c in company["contacts"] if c["id"] == contact_id), {})
+            contacts = model.put_contact(company["contacts"], {**invoice["guest"], "email": invoice["guest"]["email"] or known.get("email", "")}, contact_id)
             invoice["contact_id"] = contact_id or contacts[-1]["id"]
             invoices = [*model.link_invoices(company["invoices"], company["contacts"]), invoice]
             settings = company["settings"]

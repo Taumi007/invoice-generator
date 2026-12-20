@@ -11,10 +11,12 @@ import uuid
 UNITS = ("pauschal", "piece", "person", "night", "person_night")
 PER_PERSON = ("person", "person_night")
 PER_NIGHT = ("night", "person_night")
-CONTACT_FIELDS = ("salutation", "name", "street", "city", "country")
+CONTACT_FIELDS = ("salutation", "name", "street", "city", "country", "email")
+EMAIL_PATTERN = re.compile(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+")
 SENDER_FIELDS = ("owner", "street", "city", "country", "company", "phone", "website", "email",
                  "bank", "iban", "bic", "uid", "note")
 DEFAULT_VAT_RATES = (0, 10, 13, 20)
+DEFAULT_MAIL = {"subject": "", "body": "", "download": True}
 MAX_NUMBER = 999_999_999_999
 MAX_CENTS = 100_000_000
 MAX_COMPANIES = 20
@@ -32,6 +34,12 @@ class InvoiceError(ValueError):
 
 def _text(value: Any, limit: int = 120) -> str:
     return " ".join(str(value or "").split())[:limit]
+
+
+def _lines(value: Any, limit: int) -> str:
+    """Mehrzeiliger Text: Zeilenumbrüche bleiben, Leerraum am Zeilenende und mehr als eine Leerzeile fallen weg."""
+    lines = [" ".join(line.split()) for line in str(value or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()[:limit]
 
 
 def _int(value: Any, label: str, low: int, high: int) -> int:
@@ -67,7 +75,7 @@ def default_settings(name: str = "", stay: bool = False) -> dict[str, Any]:
     return {
         "name": name, "stay": stay, "number_mode": "auto", "start_number": 1,
         "vat_rates": list(DEFAULT_VAT_RATES), "sender": dict.fromkeys(SENDER_FIELDS, ""),
-        "positions": [], "export": {"share": ""},
+        "positions": [], "export": {"share": ""}, "mail": dict(DEFAULT_MAIL),
     }
 
 
@@ -137,14 +145,22 @@ def clean_settings(raw: dict[str, Any]) -> dict[str, Any]:
         "start_number": _int(raw.get("start_number"), "Startnummer", 1, MAX_NUMBER),
         "vat_rates": rates, "sender": sender, "positions": positions,
         "export": {"share": share},
+        "mail": clean_mail(raw.get("mail")),
     }
+
+
+def clean_mail(raw: Any) -> dict[str, Any]:
+    """Vorlage für die E-Mail zur Rechnung; leer heißt: nur der Betreff mit der Nummer."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {"subject": _text(raw.get("subject"), 200), "body": _lines(raw.get("body"), 2000),
+            "download": bool(raw.get("download", True))}
 
 
 # ------------------------------------------------------------ Nummern
 
 def upgrade(store: dict[str, Any]) -> dict[str, Any]:
     """Gespeicherte Daten älterer Versionen auf den aktuellen Stand bringen."""
-    return {**store, "companies": {cid: {**c, "settings": clean_settings(c["settings"])} if "number_mode" not in c["settings"] else c
+    return {**store, "companies": {cid: {**c, "settings": clean_settings(c["settings"])} if not {"number_mode", "mail"} <= c["settings"].keys() else c
                                    for cid, c in store["companies"].items()}}
 
 
@@ -183,6 +199,8 @@ def clean_contact(raw: dict[str, Any]) -> dict[str, Any]:
     contact = {k: _text(raw.get(k)) for k in CONTACT_FIELDS}
     if not contact["name"]:
         raise InvoiceError("Name fehlt")
+    if contact["email"] and not EMAIL_PATTERN.fullmatch(contact["email"]):
+        raise InvoiceError(f"Die E-Mail-Adresse {contact['email']} ist ungültig")
     return contact
 
 
@@ -303,7 +321,7 @@ def import_all(store: dict[str, Any], raw: Any) -> tuple[dict[str, Any], dict[st
             contacts = {c["id"]: c for c in old["contacts"]}
             for c in new.get("contacts", []):
                 contact = clean_contact(c)
-                if any({k: o[k] for k in CONTACT_FIELDS} == contact for o in contacts.values()):
+                if any({k: o.get(k, "") for k in CONTACT_FIELDS} == contact for o in contacts.values()):
                     continue
                 contact_id = _text(c.get("id"), 40) or uuid.uuid4().hex
                 contacts[contact_id] = {"id": contact_id, **contact}

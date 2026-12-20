@@ -4,7 +4,7 @@ const UNITS = { pauschal: "Pauschal", piece: "pro Stück", person: "pro Person",
 const perPerson = (p) => p.unit.startsWith("person");
 const perNight = (p) => p.unit.endsWith("night");
 const counted = (p) => perPerson(p) || p.unit === "piece";
-const ADDRESS = ["salutation", "name", "street", "city", "country"];
+const ADDRESS = ["salutation", "name", "street", "city", "country", "email"];
 const byName = (a, b) => a.name.localeCompare(b.name, "de");
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const SALUTATIONS = ["", "Herr", "Frau", "Familie", "Firma"];
@@ -35,6 +35,26 @@ function cents(text) {
   else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
   return /^\d+(\.\d{1,2})?$/.test(s) ? Math.round(Number(s) * 100) : null;
 }
+/** Platzhalter der E-Mail-Vorlage; Werte kommen aus der Rechnung */
+const MAIL_FIELDS = [
+  ["nummer", "Rechnungsnummer"], ["datum", "Rechnungsdatum"], ["betrag", "Gesamtbetrag"],
+  ["name", "Empfänger"], ["zeitraum", "Aufenthalt bzw. Leistungsdatum"], ["absender", "Firmenname aus den Angaben auf der Rechnung"],
+];
+function mailText(template, inv) {
+  const values = {
+    nummer: inv.number, datum: day(inv.date), betrag: eur(inv.gross), name: inv.guest.name,
+    zeitraum: inv.arrival ? `${day(inv.arrival)} – ${day(inv.departure)}` : day(inv.service_date),
+    absender: inv.sender.company || inv.sender.owner,
+  };
+  return template.replace(/\{(\w+)\}/g, (m, k) => (k in values ? String(values[k]) : m));
+}
+/** mailto-Link; Zeilenumbrüche als CRLF, damit Outlook sie übernimmt */
+function mailto(to, subject, body) {
+  const enc = (t) => encodeURIComponent(t.replace(/\r?\n/g, "\r\n"));
+  return `mailto:${to}?subject=${enc(subject)}${body ? `&body=${enc(body)}` : ""}`;
+}
+const validEmail = (t) => !t || /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(t);
+
 const whole = (text) => (/^\d+$/.test(String(text).trim()) ? Number(text) : null);
 
 /** Wie in model.py: eingegebener Betrag bleibt genau, der andere wird gerundet */
@@ -208,6 +228,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
   _menu(inv, deletable, after) {
     const items = [
       ["download", "PDF herunterladen", (b) => this._run(b, () => this._open(inv, true))],
+      ["email-outline", "Per E-Mail senden", (b) => this._run(b, () => this._mail(inv))],
       ["nas", "Auf NAS archivieren", (b) => this._run(b, () => this._archive(inv))],
       deletable && ["delete-outline", "Löschen", async (b) => { if (await this._delete(b, inv)) after?.(); }, "danger"],
     ].filter(Boolean);
@@ -224,6 +245,19 @@ class InvoiceGeneratorPanel extends HTMLElement {
     const wrap = h("div", { class: "menu-wrap", onkeydown: (e) => { if (e.key === "Escape") { close(); button.focus(); } } }, button, list);
     return wrap;
   }
+
+  /** E-Mail im Standard-Mailprogramm öffnen (z. B. Outlook). Anhängen kann ein mailto-Link nicht, deshalb auf Wunsch das PDF dazu herunterladen. */
+  async _mail(inv) {
+    const m = this.cur.settings.mail;
+    const to = this._emailOf(inv);
+    if (m.download) await this._open(inv, true);
+    const a = h("a", { href: mailto(to, mailText(m.subject || "Rechnung {nummer}", inv), mailText(m.body, inv)) });
+    this.shadowRoot.append(a);
+    a.click();
+    a.remove();
+    if (m.download) this._toast(`${fileName(inv)} ist heruntergeladen. Bitte in der E-Mail anhängen.`);
+  }
+  _emailOf(inv) { return inv.guest.email || this.cur.contacts.find((c) => c.id === inv.contact_id)?.email || ""; }
 
   async _archive(inv) {
     if (!this.cur.settings.export.share) throw new Error("Keine Netzwerkfreigabe eingestellt. Bitte in den Einstellungen unter »Export auf Netzwerkfreigabe« eintragen.");
@@ -295,7 +329,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
     this.draft = {
       step: 0, arrival: "", departure: "", date: today(), service_date: today(), persons: "2",
       number: this.cur.settings.number_mode === "suggest" ? String(this.cur.next_number) : "", contact_id: null,
-      guest: { salutation: "", name: "", street: "", city: "", country: "" },
+      guest: { salutation: "", name: "", street: "", city: "", country: "", email: "" },
       items: this.cur.settings.positions.map((p) => ({ id: p.id, on: p.preselected, price: p.variable ? "" : plain(p.price), basis: "gross", vat: p.vat, total: false, count: p.unit === "piece" ? "1" : null })),
       custom: [],
     };
@@ -315,7 +349,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
   _stepGuest() {
     const d = this.draft, g = d.guest, stay = this.stay, mode = this.cur.settings.number_mode, ask = mode !== "auto";
     const contacts = this._sorted();
-    const use = (c) => { ADDRESS.forEach((k) => { g[k] = c[k]; }); d.contact_id = c.id; this._render(); };
+    const use = (c) => { ADDRESS.forEach((k) => { g[k] = c[k] || ""; }); d.contact_id = c.id; this._render(); };
     const text = (key, props = {}) => h("input", { value: g[key], autocomplete: "off", oninput: (e) => { g[key] = e.target.value; }, ...props });
     const nights = h("div", { class: "hint" });
     // Höhere Nummer als vorgeschlagen: danach wird von dort weitergezählt
@@ -344,13 +378,14 @@ class InvoiceGeneratorPanel extends HTMLElement {
         if (this.cur.invoices.some((i) => i.number === n)) return this._showError(`Die Rechnungsnummer ${n} gibt es schon.`);
       }
       if (!g.name.trim()) return this._showError("Bitte den Namen eingeben.");
+      if (!validEmail(g.email.trim())) return this._showError("Bitte eine gültige E-Mail-Adresse eingeben oder das Feld leer lassen.");
       if (stay && nightsOf(d.arrival, d.departure) < 1) return this._showError("Bitte An- und Abreise eingeben. Die Abreise muss nach der Anreise liegen.");
       if (stay && !(whole(d.persons) >= 1 && whole(d.persons) <= 99)) return this._showError("Bitte die Anzahl der Personen eingeben.");
       if (!d.date) return this._showError("Bitte das Rechnungsdatum eingeben.");
       if (!stay && !d.service_date) return this._showError("Bitte das Leistungsdatum eingeben.");
       this._step(1);
     };
-    return h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); next(); } },
+    return h("form", { class: "card", noValidate: true, onsubmit: (e) => { e.preventDefault(); next(); } },
       ask && [h("h2", {}, "Rechnungsnummer"), h("div", { class: "grid" },
         field(mode === "suggest" ? "Nummer (vorgeschlagen, änderbar)" : "Nummer, z. B. aus der Registrierkasse", h("input", { inputMode: "numeric", autocomplete: "off", value: d.number, oninput: (e) => { d.number = e.target.value; numberHint(); } }), "wide"),
         numHint)],
@@ -359,7 +394,8 @@ class InvoiceGeneratorPanel extends HTMLElement {
         field("Anrede", select(SALUTATIONS.map((s) => [s, s || "Keine"]), g.salutation, (v) => { g.salutation = v; })),
         field(contacts.length ? "Name – tippen, um im Adressbuch zu suchen" : "Name", this._nameSearch(contacts, use), "wide"),
         field("Straße", text("street"), "full"),
-        field("PLZ und Ort", text("city")), field("Land", text("country"), "wide")),
+        field("PLZ und Ort", text("city")), field("Land", text("country"), "wide"),
+        field("E-Mail (optional, für den Versand)", text("email", { type: "email", inputMode: "email" }), "full")),
       h("h2", {}, stay ? "Aufenthalt" : "Datum"),
       h("div", { class: "grid" },
         !stay && field("Leistungsdatum", h("input", { type: "date", value: d.service_date, onchange: (e) => { d.service_date = e.target.value; } })),
@@ -537,6 +573,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
         h("button", { onclick: back }, icon("arrow-left"), this.tab === "contacts" ? "Zurück" : "Rechnungen"),
         h("span", { class: "grow" }),
         h("button", { class: "primary", onclick: run(() => this._open(inv, false)) }, icon("file-pdf-box"), "PDF öffnen"),
+        h("button", { class: "icon", title: "Per E-Mail senden", onclick: run(() => this._mail(inv)) }, icon("email-outline")),
         canShare && h("button", { class: "icon", title: "PDF teilen", onclick: run(() => this._share(inv)) }, icon("share-variant")),
         this._menu(inv, deletable, back)),
       h("section", { class: "card" },
@@ -558,6 +595,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
         h("section", { class: "card" },
           h("h2", {}, "Empfänger"),
           h("p", {}, h("b", {}, [g.salutation, g.name].filter(Boolean).join(" ")), [g.street, g.city, g.country].filter(Boolean).map((t) => [h("br"), t])),
+          this._emailOf(inv) && h("p", { class: "muted" }, this._emailOf(inv)),
           contact && this.tab !== "contacts" && h("button", { class: "flat", onclick: () => { this._go("contacts"); this.openContact = contact.id; this._render(); } }, icon("card-account-details-outline"), "Im Adressbuch")),
         h("section", { class: "card" },
           h("h2", {}, "Absender"),
@@ -574,7 +612,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
     const d = this.draft, g = d.preview.guest;
     const same = this.cur.contacts.filter((c) => sameName(c.name, g.name));
     const old = same.find((c) => c.id === d.contact_id) || same[0];
-    if (old && ADDRESS.every((k) => old[k] === g[k])) return null;
+    if (old && ADDRESS.every((k) => (old[k] || "") === g[k] || (k === "email" && !g[k]))) return null;
     return h("p", { class: "muted small note" }, icon("card-account-details-outline"),
       old ? "Die geänderte Adresse wird im Adressbuch aktualisiert." : "Die Adresse wird ins Adressbuch übernommen.");
   }
@@ -605,9 +643,12 @@ class InvoiceGeneratorPanel extends HTMLElement {
       h("h2", {}, `Rechnung ${inv.number} ist erstellt`),
       h("p", { class: "muted" }, `${inv.guest.name} · ${eur(inv.gross)}`),
       this.warning && h("p", { class: "warning", role: "alert" }, this.warning),
+      this._emailOf(inv) && h("div", { class: "bar center" },
+        h("button", { class: "primary", onclick: run(() => this._mail(inv)) }, icon("email-outline"), `E-Mail an ${this._emailOf(inv)}`)),
       h("div", { class: "bar center" },
-        canShare && h("button", { class: "primary", onclick: run(() => this._share(inv)) }, icon("share-variant"), "PDF teilen"),
-        h("button", { class: canShare ? "" : "primary", onclick: run(() => this._open(inv, true)) }, icon("download"), "PDF herunterladen"),
+        !this._emailOf(inv) && h("button", { onclick: run(() => this._mail(inv)) }, icon("email-outline"), "E-Mail senden"),
+        canShare && h("button", { class: this._emailOf(inv) ? "" : "primary", onclick: run(() => this._share(inv)) }, icon("share-variant"), "PDF teilen"),
+        h("button", { class: canShare || this._emailOf(inv) ? "" : "primary", onclick: run(() => this._open(inv, true)) }, icon("download"), "PDF herunterladen"),
         h("button", { onclick: run(() => this._open(inv, false)) }, icon("file-pdf-box"), "PDF öffnen")),
       h("button", { class: "flat", onclick: () => this._go("list") }, "Zur Übersicht"));
   }
@@ -650,7 +691,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
         row: (c) => {
           const n = own.get(c.id).length;
           return h("button", { class: "row link", onclick: () => { this.openContact = c.id; this._render(); } },
-            h("div", { class: "grow" }, [c.salutation, c.name].filter(Boolean).join(" "), h("div", { class: "muted small" }, [c.street, c.city, c.country].filter(Boolean).join(", "))),
+            h("div", { class: "grow" }, [c.salutation, c.name].filter(Boolean).join(" "), h("div", { class: "muted small" }, [c.street, c.city, c.country, c.email].filter(Boolean).join(", "))),
             h("div", { class: "muted small right" }, n ? [`${n} ${n === 1 ? "Rechnung" : "Rechnungen"}`, h("br"), eur(sum(c))] : "Keine Rechnungen"),
             icon("chevron-right"));
         },
@@ -676,16 +717,18 @@ class InvoiceGeneratorPanel extends HTMLElement {
         } }, icon("delete-outline"), "Löschen")),
       h("section", { class: "card" },
         h("h2", {}, [c.salutation, c.name].filter(Boolean).join(" ")),
-        [c.street, c.city, c.country].filter(Boolean).map((t) => h("div", {}, t))),
+        [c.street, c.city, c.country].filter(Boolean).map((t) => h("div", {}, t)),
+        c.email && h("div", {}, h("a", { href: `mailto:${c.email}` }, c.email))),
       h("h2", {}, `${invoices.length} ${invoices.length === 1 ? "Rechnung" : "Rechnungen"}`, invoices.length > 0 && ` · ${eur(invoices.reduce((s, i) => s + i.gross, 0))}`),
       invoices.length > 0 && h("section", { class: "card rows" }, invoices.map((i) => this._invoiceRow(i, false))));
   }
 
   _contactForm() {
     const c = this.contact;
-    const text = (key) => h("input", { value: c[key], maxLength: 120, autocomplete: "off", oninput: (e) => { c[key] = e.target.value; } });
+    const text = (key, props = {}) => h("input", { value: c[key] || "", maxLength: 120, autocomplete: "off", oninput: (e) => { c[key] = e.target.value; }, ...props });
     const button = h("button", { class: "primary", type: "submit" }, "Speichern");
-    return h("form", { class: "card", onsubmit: (e) => { e.preventDefault(); this._run(button, async () => {
+    return h("form", { class: "card", noValidate: true, onsubmit: (e) => { e.preventDefault(); this._run(button, async () => {
+      if (!validEmail((c.email || "").trim())) throw new Error("Bitte eine gültige E-Mail-Adresse eingeben oder das Feld leer lassen.");
       this._setData(await this._ws("save_contact", { company: this.cid, contact: c }));
       this.contact = null;
       this._render();
@@ -694,7 +737,8 @@ class InvoiceGeneratorPanel extends HTMLElement {
       h("div", { class: "grid" },
         field("Anrede", select(SALUTATIONS.map((s) => [s, s || "Keine"]), c.salutation, (v) => { c.salutation = v; })),
         field("Name", text("name"), "wide"), field("Straße", text("street"), "full"),
-        field("PLZ und Ort", text("city")), field("Land", text("country"), "wide")),
+        field("PLZ und Ort", text("city")), field("Land", text("country"), "wide"),
+        field("E-Mail", text("email", { type: "email", inputMode: "email" }), "full")),
       this._buttons(h("button", { type: "button", onclick: () => { this.contact = null; this._showError(""); this._render(); } }, "Abbrechen"), button));
   }
 
@@ -782,6 +826,28 @@ class InvoiceGeneratorPanel extends HTMLElement {
     show().catch((e) => this._showError(e.message || String(e)));
     return [box, h("div", { class: "bar" }, upload, remove),
       h("p", { class: "muted small" }, "PNG oder JPEG, höchstens 1 MB. Es steht rechts oben auf der Rechnung, höchstens 63 × 25 mm.")];
+  }
+
+  _mailCard(f, dirty) {
+    const m = f.mail;
+    const sample = this.cur.invoices.at(-1);
+    const preview = h("pre", { class: "mail-preview" });
+    const show = () => {
+      preview.hidden = !sample;
+      if (sample) preview.textContent = `Betreff: ${mailText(m.subject || "Rechnung {nummer}", sample)}\n\n${mailText(m.body, sample)}`;
+    };
+    show();
+    const edit = (key) => (e) => { m[key] = e.target.value; dirty(); show(); };
+    return h("section", { class: "card" },
+      h("h2", {}, "E-Mail"),
+      h("p", { class: "muted small" }, "»Per E-Mail senden« öffnet eine neue E-Mail in deinem Mailprogramm, z. B. Outlook, mit Empfänger, Betreff und Text. Ein mailto-Link kann keine Dateien anhängen. Deshalb wird das PDF auf Wunsch gleichzeitig heruntergeladen, und du ziehst es in die Mail."),
+      h("div", { class: "grid" },
+        field("Betreff", h("input", { value: m.subject, maxLength: 200, placeholder: "Rechnung {nummer}", oninput: edit("subject") }), "full")),
+      field("Text", h("textarea", { rows: 10, maxLength: 2000, value: m.body, oninput: edit("body") })),
+      h("p", { class: "muted small" }, "Platzhalter: ", MAIL_FIELDS.map(([k, label], i) => [i ? ", " : "", h("code", {}, `{${k}}`), ` ${label}`])),
+      h("label", { class: "inline" }, h("input", { type: "checkbox", checked: m.download, onchange: (e) => { m.download = e.target.checked; dirty(); } }), "PDF dabei herunterladen"),
+      sample && h("p", { class: "muted small" }, `Vorschau mit Rechnung ${sample.number}:`),
+      preview);
   }
 
   _shareCard(f, dirty) {
@@ -888,6 +954,7 @@ class InvoiceGeneratorPanel extends HTMLElement {
         h("div", { class: "grid two" }, SENDER.map(([k, label]) => field(label, h("input", { value: f.sender[k], maxLength: 120, oninput: (e) => { f.sender[k] = e.target.value; dirty(); } })))),
         field("Hinweistext (optional, steht über der Summe)", h("textarea", { rows: 3, maxLength: 600, value: f.sender.note, oninput: (e) => { f.sender.note = e.target.value; dirty(); } })),
         h("p", { class: "muted small" }, "Änderungen gelten nur für neue Rechnungen.")),
+      this._mailCard(f, dirty),
       this._shareCard(f, dirty),
       this._transfer(),
       this.cur.invoices.length === 0 && h("section", { class: "card" },
@@ -942,6 +1009,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .wide { grid-column: span 2; } .full, .hint { grid-column: 1 / -1; } .hint { font-weight: 500; } .hint:empty { display: none; }
 .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; } .field > span { font-size: 13px; color: var(--secondary-text-color, #727272); }
 input:not([type=checkbox]), select, textarea { font: inherit; font-size: 16px; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--input-outlined-idle-border-color, var(--divider-color, #bbb)); border-radius: 8px; background: var(--primary-background-color, #fff); color: inherit; color-scheme: light dark; }
+.mail-preview { white-space: pre-wrap; font: inherit; font-size: 14px; margin: 8px 0 0; padding: 12px; border-radius: 8px; background: color-mix(in srgb, var(--primary-text-color, #212121) 6%, transparent); }
+code { font-size: 13px; }
 input:disabled { opacity: .6; }
 input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--primary-color, #03a9f4); flex: none; margin: 0; }
 .pos { border: 1px solid var(--divider-color, #ddd); border-radius: 10px; margin-bottom: 10px; } .pos.on { border-color: var(--primary-color, #03a9f4); }
