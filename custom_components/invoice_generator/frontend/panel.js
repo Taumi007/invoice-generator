@@ -77,7 +77,7 @@ function emlDraft({ to, subject, body, pdf, name }) {
   const mixed = `=_ig_mixed_${Math.random().toString(36).slice(2)}`, alt = `=_ig_alt_${Math.random().toString(36).slice(2)}`;
   const html = `<html><head><meta charset="utf-8"></head><body><div style="font-family:Calibri,Arial,sans-serif;font-size:11pt">${escapeHtml(body).replace(/\n/g, "<br>\r\n")}</div></body></html>`;
   return [
-    to && `To: ${to}`,
+    to ? `To: ${to}` : null,
     `Subject: ${headerWord(subject)}`,
     "X-Unsent: 1",
     "MIME-Version: 1.0",
@@ -960,6 +960,9 @@ class InvoiceGeneratorPanel extends HTMLElement {
   _settings() {
     if (!this.form) {
       const s = structuredClone(this.cur.settings);
+      // Ältere Integration im Hintergrund: fehlende Felder mit Standardwerten
+      s.export = { share: "", folder: "{jahr}", ...s.export };
+      s.mail = { subject: "", body: "", method: "mailto", download: true, ...s.mail };
       this.form = { ...s, start_number: String(s.start_number), vat_text: s.vat_rates.join(", "), positions: s.positions.map((p) => ({ ...p, price: plain(p.price) })) };
     }
     const f = this.form, dirty = () => { this.dirty = true; saved.textContent = ""; };
