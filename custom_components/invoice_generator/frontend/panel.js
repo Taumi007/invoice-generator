@@ -436,7 +436,9 @@ class InvoiceGeneratorPanel extends HTMLElement {
     const dep = h("input", { type: "date", value: d.departure, onchange: (e) => { d.departure = e.target.value; update(); } });
     const update = () => {
       const n = nightsOf(d.arrival, d.departure);
-      dep.min = d.arrival ? addDays(d.arrival, 1) : "";
+      // Nur bei Änderung setzen: Chrome verwirft sonst die halb eingetippte Abreise
+      const min = d.arrival ? addDays(d.arrival, 1) : "";
+      if (dep.min !== min) dep.min = min;
       nights.textContent = n > 0 ? nightsWord(n) : "";
     };
     const arr = h("input", { type: "date", value: d.arrival, onchange: (e) => {
